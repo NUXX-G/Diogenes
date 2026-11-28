@@ -1,0 +1,45 @@
+rules:
+  - id: diogenes-sin-shell
+    languages: [python]
+    severity: ERROR
+    message: No se lanza nada con una shell; usa una lista de argumentos.
+    patterns:
+      - pattern-either:
+          - pattern: subprocess.$F(..., shell=True, ...)
+          - pattern: os.system(...)
+          - pattern: os.popen(...)
+
+  - id: diogenes-sin-eval
+    languages: [python]
+    severity: ERROR
+    message: Nada de eval, exec ni pickle con datos.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - pattern: marshal.loads(...)
+
+  - id: diogenes-solo-loopback
+    languages: [python]
+    severity: ERROR
+    message: Los servidores de Diogenes no escuchan en todas las interfaces.
+    pattern-either:
+      - pattern: uvicorn.Config(..., host="0.0.0.0", ...)
+      - pattern: uvicorn.run(..., host="0.0.0.0", ...)
+      - pattern: uvicorn.Config(..., host="::", ...)
+
+  - id: diogenes-comparar-secretos
+    languages: [python]
+    severity: ERROR
+    message: Los secretos se comparan en tiempo constante (hmac.compare_digest).
+    patterns:
+      - pattern-either:
+          - pattern: $X == $Y
+          - pattern: $X != $Y
+      - metavariable-regex:
+          metavariable: $X
+          regex: ^(\w+\.)?_?(token|secret|signature|firma|totp_code|codigo_totp|hmac|mac)$
+      - pattern-not: $X == ""
+      - pattern-not: $X != ""
+      - pattern-not: $X == None
