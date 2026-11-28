@@ -34,7 +34,14 @@ def imports(source: str) -> set[str]:
             found |= {a.name for a in node.names}
         elif isinstance(node, ast.ImportFrom):
             found.add("." if node.level else node.module or "")
-        elif isinstance(node, ast.Name) and node.id in ("__import__", "eval", "exec"):
+        elif isinstance(node, ast.Name) and node.id in (
+            "__import__",
+            "__builtins__",
+            "eval",
+            "exec",
+            "compile",
+            "globals",
+        ):
             found.add(node.id)
     return found
 

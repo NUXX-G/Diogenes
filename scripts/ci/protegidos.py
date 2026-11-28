@@ -7,7 +7,7 @@ no puede aflojar al juez que la evalúa. Hay tres clases de PR y no se mezclan:
 - de CI: `.github/`, `scripts/ci/`, `.claude/agents/` y poco más;
 - de implementación: todo lo demás.
 
-Además, en ninguna PR puede bajar la exigencia de `pyproject.toml` (mutación, cobertura, núcleo, mypy, bandit), ni desaparecer un test
+Además, en ninguna PR puede bajar la exigencia de `pyproject.toml` (mutación, cobertura, núcleo, excepciones de bandit), ni desaparecer un test
 protegido, ni entrar una dependencia que no venga de PyPI.
 
     python -I protegidos.py <base> <cabeza>
@@ -41,13 +41,13 @@ CI_COMPANIONS = re.compile(r"^(tests/unidad/test_ci[^/]*\.py|CLAUDE\.md|pyprojec
 # Nunca se versionan: resultados de mutación falsos, otra configuración de uv o un conftest que altere toda la sesión.
 NEVER = re.compile(
     r"^(mutants/|\.hypothesis/|uv\.toml$)|(^|/)(conftest\.py|__pycache__/.*|pyproject\.toml/.*)$|^.+/pyproject\.toml$"
-    r"|^tests/(seguridad|contrato|fuzz)/.*\.(ini|toml|cfg)$|\.(pyc|pyo|pyi|so|pyd|dll|dylib|pth)$"
+    r"|^tests/(seguridad|contrato|fuzz)/.*\.(ini|toml|cfg)$|\.(pyc|pyo|pyi|pyw|so|pyd|dll|dylib|pth)$"
 )
 # El código Python vive en estas carpetas: un `hmac.py` o un `pyotp/` en la raíz suplantaría al de verdad.
 HOMES = ("core/", "hands/", "scripts/", "tests/", "modelos/", "android/", "docker/")
 # Formas de terminar o apagar las pruebas desde el propio código: ningún fichero puede ganar ninguna.
 TRIPWIRES = re.compile(
-    r"os\s*\._exit|\b_exit\b|pragma[:\s][^\n]*?\bno\s*(?:mutate|cover|branch)|"
+    r"os\s*\._exit|\b_exit\b|pragma[^\n]*?no\s*(?:mutate|cover|branch)|"
     r"pytest_plugins|__test__|\bdel\s+test|^[ \t\f]*#.*?coding[:=]\s*(?!utf-?8)",
     re.MULTILINE | re.IGNORECASE,
 )
@@ -212,7 +212,27 @@ def core_of(project: str | None) -> list[str]:
 def odd_modes(paths: list[str], listing: str) -> list[str]:
     """Enlaces simbólicos y submódulos: lo que se revisa no sería lo que se ejecuta."""
     modes = {line.split("\t", 1)[1]: line.split(" ", 1)[0] for line in listing.split("\0") if "\t" in line}
-    return [f"{p} es un enlace o un submódulo" for p in paths if modes.get(p) in ("120000", "160000")]
+    found = [f"{p} es un enlace o un submódulo" for p in paths if modes.get(p) in ("120000", "160000")]
+    same = Counter(p.casefold() for p in modes)
+    return found + [f"{p} choca con otro que solo cambia en mayúsculas" for p in paths if same[p.casefold()] > 1]
+
+
+def orphaned(paths: list[str], modules: set[str], read: Read, base: str, head: str) -> list[str]:
+    """Un módulo del que dependen los tests protegidos no desaparece: se saltarían como si aún no existiera."""
+    found = []
+    for module in sorted(modules):
+        path = module.replace(".", "/")
+        for file in (f"{path}.py", f"{path}/__init__.py"):
+            if file in paths and read(base, file) is not None and read(head, file) is None:
+                found.append(f"desaparece {file}, que usan los tests protegidos")
+    return found
+
+
+def modules_of(commit: str) -> set[str]:
+    """Los módulos que los tests protegidos de ese commit piden con `importorskip`."""
+    pattern = r"importorskip\(\s*[\"']([\w.]+)"
+    names = [n for d in PROTECTED for n in git("ls-tree", "-r", "-z", "--name-only", commit, "--", d).split("\0") if n]
+    return {m for n in names if n.endswith(".py") for m in re.findall(pattern, show(commit, n) or "")}
 
 
 def judge(paths: list[str], read: Read, base: str, head: str) -> list[str]:
@@ -263,7 +283,9 @@ def main(argv: list[str]) -> int:
         return 2
     base, head = argv
     paths = changed(base, head)
-    problems = judge(paths, show, git("merge-base", base, head).strip(), head)
+    fork = git("merge-base", base, head).strip()
+    problems = judge(paths, show, fork, head)
+    problems += orphaned(paths, modules_of(fork), show, fork, head)
     problems += odd_modes(paths, git("ls-tree", "-r", "-z", head))
     print("\n".join(problems) or f"Guardia: en orden ({len(paths)} ficheros).")
     return 1 if problems else 0

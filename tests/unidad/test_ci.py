@@ -163,6 +163,18 @@ def test_no_hay_codigo_python_en_la_raiz(suplente: str) -> None:
 def test_enlaces_y_submodulos() -> None:
     listado = "100644 blob a\tcore/a.py\x00120000 blob b\tcore/b.py\x00160000 commit c\tsub\0"
     assert len(protegidos.odd_modes(["core/a.py", "core/b.py", "sub", "nuevo"], listado)) == 2
+    dos = "100644 blob a\tcore/policy.py\x00100644 blob b\tcore/Policy.py\x00"
+    assert len(protegidos.odd_modes(["core/Policy.py"], dos)) == 1
+
+
+def test_un_modulo_que_usan_los_tests_protegidos_no_desaparece(repo: Path) -> None:
+    _escribe(
+        repo,
+        **{"core/web.py": "x = 1\n", "tests/contrato/test_w.py": "import pytest\npytest.importorskip('core.web')\n"},
+    )
+    base = _commit(repo)
+    _git(repo, "mv", "core/web.py", "core/web2.py")
+    assert protegidos.main([base, _commit(repo)]) == 1
 
 
 @pytest.mark.parametrize(
@@ -171,6 +183,8 @@ def test_enlaces_y_submodulos() -> None:
         "core/trust/__pycache__/policy.cpython-312.pyc",
         "core/trust/policy.abi3.so",
         "core/x.PYD",
+        "pyotp.pyw",
+        "core/trust/x.pyw",
         "core/trust/policy.pyi",
         "hands/a.dll",
         "core/pyproject.toml",
@@ -206,7 +220,7 @@ def test_ficheros_que_no_pueden_estar(nunca: str) -> None:
     assert juzga([nunca], {nunca: "x"}, {}) == []  # borrarlo sí vale
 
 
-@pytest.mark.parametrize("linea", ["os._exit(0)", "from os import _exit", "# pragma: no mutate", "# pragma: x no mutate", "# pragma no cover", "# PRAGMA: NO COVER", "__test__ = False", "del test_x", "# pragma: no cover",
+@pytest.mark.parametrize("linea", ["os._exit(0)", "from os import _exit", "# pragma: no mutate", "# pragma: x no mutate", "# pragma no cover", "# PRAGMA: NO COVER", "# pragmano cover", "# pragmano branch", "# pragma: _no mutate block", "__test__ = False", "del test_x", "# pragma: no cover",
                                    "pytest_plugins = ['x']", "# coding: unicode_escape"])  # fmt: skip
 @pytest.mark.parametrize("ruta", ["core/agent.py", "tests/unidad/test_x.py", "tests/seguridad/test_x.py"])
 def test_trampas_para_apagar_pruebas(linea: str, ruta: str) -> None:
@@ -404,6 +418,7 @@ def test_un_test_protegido_que_pasa(tmp_path: Path) -> None:
         "import pytest\npytest.skip('x', allow_module_level=True)\n",
         "import pytest\n@pytest.mark.xfail\ndef test_a(): assert False\n",
         "import pytest\npytest.importorskip('core.mod')\ndef test_a(): ...\n",
+        "import pytest\npytest.importorskip('paquete_externo')\ndef test_a(): ...\n",
         "x = 1\n",
         "raise RuntimeError\n",
         "import pytest\n@pytest.mark.parametrize('x', [])\ndef test_a(x): ...\n",
@@ -564,6 +579,7 @@ def test_lo_que_puede_importar_el_nucleo(tmp_path: Path, bueno: str) -> None:
         "from runpy import run_path",
         "from importlib import import_module",
         "x = __import__('core.agent')",
+        "x = __builtins__['__import__']('core.agent')",
         "eval('1')",
     ],
 )

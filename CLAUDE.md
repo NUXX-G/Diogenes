@@ -324,7 +324,7 @@ El plan vigente es el del 28 de noviembre de 2026 (sustituye a los anteriores). 
 
 ### Núcleo de seguridad pequeño
 
-Todo lo que decide si algo se ejecuta va en un único módulo aislado (`core/trust`): políticas, procedencia, tokens, segundo factor, firmas y auditoría. Menos de 2000 líneas, sin más dependencias que las criptográficas, 100 % de ramas cubiertas, mutación y fuzzing obligatorios, documentado en los dos idiomas con un recorrido. Nada se ejecuta sin pasar por él, y un test lo comprueba. Se diseña para poder pasarse a Rust.
+Todo lo que decide si algo se ejecuta va en un único módulo aislado (`core/trust`): políticas, procedencia, tokens, segundo factor, firmas y auditoría. 2000 líneas como mucho, sin más dependencias que las criptográficas, 100 % de ramas cubiertas, mutación y fuzzing obligatorios, documentado en los dos idiomas con un recorrido. Nada se ejecuta sin pasar por él, y un test lo comprueba. Se diseña para poder pasarse a Rust.
 
 ## Referencias
 
@@ -337,7 +337,7 @@ Solo repos oficiales, clonados fuera del repo y solo para leer: no se ejecuta na
 | IronClaw (NEAR AI) | github.com/nearai/ironclaw | Apache-2.0 | Credenciales que inyecta el anfitrión tras validar el destino (y cada redirección); entorno de procesos en lista blanca; entradas acotadas antes de transformarlas | 2, 22 | Seguridad leída |
 | ZeroClaw | github.com/zeroclaw-labs/zeroclaw | Apache-2.0 | Recibo HMAC por herramienta → auditoría con firma; sandbox del SO | 2, 7, 13 | Seguridad leída |
 | Hermes Agent (Nous Research) | github.com/NousResearch/hermes-agent | MIT | Decir qué capa es frontera y cuál solo ayuda; versiones de recetas | 2, 15 | Seguridad leída |
-| Moltis | github.com/moltis-org/moltis | MIT | Passkeys para la web; confianza por procedencia y re-aprobación si cambia un plugin | 5, 9, 13 | Seguridad leída |
+| Moltis | github.com/moltis-org/moltis | MIT | Passkeys para la web; confianza por procedencia y reaprobación si cambia un plugin | 5, 9, 13 | Seguridad leída |
 | OpenFang | github.com/RightNow-AI/openfang | Apache-2.0 | Permisos por capacidad, cadena de hash en la auditoría | 11, 18 | Índice leído |
 | nanobot (HKUDS) | github.com/HKUDS/nanobot | MIT | Guardas contra SSRF en un solo sitio; proveedores locales | 4 | Seguridad leída |
 | PicoClaw (Sipeed) | github.com/sipeed/picoclaw | MIT | Huella mínima (Raspberry Pi) | 13 | Pendiente |

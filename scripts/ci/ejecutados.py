@@ -45,7 +45,8 @@ def problems(report: Any, files: list[Path], root: Path) -> list[str]:
             found.append(f"falla: {name}")
         if (skip := case.find("skipped")) is not None:
             module = MISSING.search(f"{skip.get('message')} {skip.text}")
-            if module is None or exists(module.group(1), root):
+            ours = module is not None and module.group(1).startswith(("core.", "hands."))
+            if module is None or not ours or exists(module.group(1), root):
                 found.append(f"se salta: {name} ({skip.get('message')})")
     for file in files:
         dotted = ".".join(file.relative_to(root).with_suffix("").parts)
