@@ -40,7 +40,8 @@ NEVER = re.compile(
 )
 # Formas de terminar o apagar las pruebas desde el propio código: ningún fichero puede ganar ninguna.
 TRIPWIRES = re.compile(
-    r"os\s*\._exit|\b_exit\b|pragma:\s*no\s*(?:mutate|cover)|pytest_plugins|^[ \t\f]*#.*?coding[:=]\s*(?!utf-?8)", re.M
+    r"os\s*\._exit|\b_exit\b|pragma:\s*no\s*(?:mutate|cover)|pytest_plugins|^[ \t\f]*#.*?coding[:=]\s*(?!utf-?8)",
+    re.MULTILINE,
 )
 # Y en el núcleo tampoco supresiones de los analizadores.
 CORE_TRIPWIRES = re.compile(r"nosec|nosemgrep|type:\s*ignore|noqa")

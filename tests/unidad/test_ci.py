@@ -173,8 +173,7 @@ def test_trampas_para_apagar_pruebas(linea: str, ruta: str) -> None:
 
 
 def test_leer_con_una_codificacion_no_es_una_trampa() -> None:
-    assert juzga(["core/a.py"], {}, {"core/a.py": "open('x', encoding='latin-1')
-"}) == []
+    assert juzga(["core/a.py"], {}, {"core/a.py": "open('x', encoding='latin-1')"}) == []
 
 
 @pytest.mark.parametrize("linea", ["# nosec", "# nosemgrep", "# type: ignore", "# noqa"])
