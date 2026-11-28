@@ -26,7 +26,7 @@ class AppEntry:
 
 def short_id(source: str, key: str) -> str:
     """Id corto y estable. Los AppID de Windows miden decenas de caracteres y un modelo pequeño los deforma al copiarlos."""
-    return f"{source}:{hashlib.sha1(key.encode()).hexdigest()[:8]}"
+    return f"{source}:{hashlib.sha1(key.encode(), usedforsecurity=False).hexdigest()[:8]}"
 
 
 def normalize(text: str) -> str:

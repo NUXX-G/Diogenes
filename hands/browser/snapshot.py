@@ -93,7 +93,7 @@ def parse(yaml_text: str) -> list[Node]:
             inline = _INLINE_TEXT.search(match["rest"])
             if not (ref and "[cursor=pointer]" in match["rest"] and role in CLICKABLE_ROLES and (name or inline)):
                 continue
-            name = name or inline["text"]
+            name = name or (inline["text"] if inline else "")
         if ref is None and role not in LANDMARKS:
             continue
         if not name and role in INTERACTIVE and role not in TEXT_INPUTS:

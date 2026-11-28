@@ -10,6 +10,7 @@ import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from hands.apps.models import normalize
 from hands.browser.snapshot import CLICKABLE_ROLES
@@ -52,7 +53,7 @@ class BrowserRules:
 
     @classmethod
     def load(cls, directory: Path = CONFIG_DIR) -> BrowserRules:
-        section: dict[str, list[str]] | None = None
+        section: dict[str, Any] | None = None
         for name in ("confirmaciones.json", "confirmaciones.example.json"):
             file = directory / name
             if file.is_file():

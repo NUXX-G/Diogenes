@@ -51,7 +51,7 @@ def parse_options(tool_output: str) -> tuple[Option, ...]:
         return ()
     if not isinstance(data, dict) or data.get("ganador_claro") is not False:
         return ()
-    options = []
+    options: list[Option] = []
     for raw in data.get("opciones") or []:
         if isinstance(raw, dict) and raw.get("id") and raw.get("nombre"):
             options.append(Option(int(raw.get("n", len(options) + 1)), str(raw["id"]), str(raw["nombre"])))

@@ -95,7 +95,7 @@ class WebService:
         self._seen: dict[
             str, Any
         ] = {}  # la página que dejó abierta la última llamada a _show, si fue en nuestro Chrome
-        self._strategies = (
+        self._strategies: list[SearchStrategy] = (
             list(strategies)
             if strategies is not None
             else [

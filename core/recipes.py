@@ -793,8 +793,8 @@ class RecipeStore:
         return int(row[0])
 
     def has_trigger(self, trigger: str, *, enabled_only: bool = True) -> bool:
-        query = "SELECT 1 FROM recipes WHERE trigger = ?" + (" AND enabled = 1" if enabled_only else "")
-        return self._db.execute(query, (trigger,)).fetchone() is not None
+        query = "SELECT 1 FROM recipes WHERE trigger = ? AND (enabled = 1 OR ? = 0)"
+        return self._db.execute(query, (trigger, int(enabled_only))).fetchone() is not None
 
     def success(self, recipe_id: int, promote_after: int = 5) -> bool:
         """Suma un éxito. Con `promote_after` seguidos y ningún fallo, se asciende a atajo. Devuelve si está ascendida."""

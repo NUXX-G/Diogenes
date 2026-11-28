@@ -63,3 +63,10 @@ data/
 
 # Perfil dedicado del navegador de Diogenes (nunca el personal)
 data/browser-profile/
+
+# --- Herramientas locales y mutación ---
+.herramientas/
+.venv*/
+mutants/
+.hypothesis/
+.mypy_cache/

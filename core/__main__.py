@@ -108,7 +108,11 @@ async def amain() -> int:
         )
         loop = asyncio.get_running_loop()
         combo = load_combo()
-        hotkey = HotkeyListener(combo, lambda: loop.call_soon_threadsafe(session.panic))
+
+        def panic_soon() -> None:
+            loop.call_soon_threadsafe(session.panic)
+
+        hotkey = HotkeyListener(combo, panic_soon)
         print(f"Diogenes ({llm.model}). Escribe 'salir' para terminar o '/nuevo' para olvidar la conversación.")
         print(
             "Recetas: /aprender <frase> · /fin · /cancelar · /recetas · /receta borrar <n.º> · /alias · /alias borrar <x>"
