@@ -616,6 +616,12 @@ def test_lo_que_no_puede_importar_el_nucleo(tmp_path: Path, malo: str) -> None:
         ("class A(enum.StrEnum):\n    def __init__(self): self.x = 1", "Enum"),
         ("class A(Protocol):\n    def f(self): return 1", "Protocol"),
         ("import sys", "importa sys"),
+        ("from typing import Protocol as P\nclass A(P):\n    def f(self): return 1", "alias"),
+        ("from typing import Protocol\nP = Protocol\nclass A(P):\n    def f(self): return 1", "Protocol"),
+        ("class A:\n    @property\n    def f(self): return f'{self.a:{self.b or 1}}'", "decoradores"),
+        ("class A:\n    @property\n    def f(self): return f'si'", "decoradores"),
+        ("def f(x=a or b): ...", "valor por defecto"),
+        ("def f(*, x=g()): ...", "valor por defecto"),
     ],
 )
 def test_el_nucleo_no_esconde_codigo_a_las_herramientas(tmp_path: Path, escondido: str, motivo: str) -> None:

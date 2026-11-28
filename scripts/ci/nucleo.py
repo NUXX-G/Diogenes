@@ -40,6 +40,7 @@ DYNAMIC = frozenset(
 # mutmut no muta las funciones decoradas (salvo con uno de estos dos, solo) ni estos métodos especiales.
 DECORATORS: tuple[list[str], ...] = (["classmethod"], ["staticmethod"], [])
 UNMUTATED = frozenset({"__new__", "__setattr__", "__getattribute__", "__getattr__", "_generate_next_value_"})
+SPECIAL = frozenset({"typing", "typing_extensions", "enum", "abc"})
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 TESTS = ("tests/seguridad", "tests/contrato", "tests/unidad/trust")
 
@@ -78,12 +79,11 @@ def is_plain(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     value = body[0].value
     if isinstance(value, ast.Call) and not value.args and not value.keywords:
         value = value.func
-    pieces = (
-        [v.value for v in value.values if isinstance(v, ast.FormattedValue)]
-        if isinstance(value, ast.JoinedStr)
-        else [value]
-    )
-    return all(re.fullmatch(r"self(\.\w+)+", ast.unparse(piece)) for piece in pieces if piece is not None)
+    pieces: list[ast.expr | None] = [value]
+    if isinstance(value, ast.JoinedStr):
+        holes = [v for v in value.values if isinstance(v, ast.FormattedValue)]
+        pieces = [None if v.format_spec is not None else v.value for v in holes] or [None]
+    return all(piece is not None and re.fullmatch(r"self(\.\w+)+", ast.unparse(piece)) for piece in pieces)
 
 
 def hidden(source: str) -> list[str]:
@@ -95,13 +95,21 @@ def hidden(source: str) -> list[str]:
     bodies = [tree.body, *(c.body for c in classes)]
     direct = [n for body in bodies for n in body if isinstance(n, FUNCTIONS)]
     inside = {id(x) for f in direct for statement in f.body for x in ast.walk(statement)}
+    as_base = {id(b) for c in classes for base in c.bases for b in (base, getattr(base, "value", None))}
     for node in ast.walk(tree):
         if isinstance(node, ast.Lambda) and id(node) not in inside:
             found.append("lambda fuera de una función")
         if isinstance(node, ast.ClassDef) and node not in classes:
             found.append(f"{node.name} no está en el primer nivel")
+        if isinstance(node, ast.ImportFrom) and node.module in SPECIAL and any(x.asname for x in node.names):
+            found.append(f"alias en un import de {node.module}")
+        if isinstance(node, ast.Name) and node.id == "Protocol" and id(node) not in as_base:
+            found.append("Protocol fuera de las bases de una clase")
         if not isinstance(node, FUNCTIONS):
             continue
+        defaults = [d for d in [*node.args.defaults, *node.args.kw_defaults] if d is not None]
+        if not all(isinstance(d, (ast.Constant, ast.Name, ast.Attribute, ast.Tuple)) for d in defaults):
+            found.append(f"{node.name} tiene lógica en un valor por defecto")
         names = [ast.unparse(d) for d in node.decorator_list]
         if node not in direct:
             found.append(f"{node.name} no está en el primer nivel")
