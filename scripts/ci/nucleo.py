@@ -41,6 +41,7 @@ DYNAMIC = frozenset(
 DECORATORS: tuple[list[str], ...] = (["classmethod"], ["staticmethod"], [])
 UNMUTATED = frozenset({"__new__", "__setattr__", "__getattribute__", "__getattr__", "_generate_next_value_"})
 SPECIAL = frozenset({"typing", "typing_extensions", "enum", "abc"})
+SIMPLE = (ast.Constant, ast.Name, ast.Attribute, ast.Tuple, ast.expr_context)
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 TESTS = ("tests/seguridad", "tests/contrato", "tests/unidad/trust")
 
@@ -97,6 +98,8 @@ def hidden(source: str) -> list[str]:
     inside = {id(x) for f in direct for statement in f.body for x in ast.walk(statement)}
     as_base = {id(b) for c in classes for base in c.bases for b in (base, getattr(base, "value", None))}
     for node in ast.walk(tree):
+        if isinstance(node, ast.Lambda) and (node.args.defaults or node.args.kw_defaults):
+            found.append("lambda con valores por defecto")
         if isinstance(node, ast.Lambda) and id(node) not in inside:
             found.append("lambda fuera de una función")
         if isinstance(node, ast.ClassDef) and node not in classes:
@@ -108,7 +111,7 @@ def hidden(source: str) -> list[str]:
         if not isinstance(node, FUNCTIONS):
             continue
         defaults = [d for d in [*node.args.defaults, *node.args.kw_defaults] if d is not None]
-        if not all(isinstance(d, (ast.Constant, ast.Name, ast.Attribute, ast.Tuple)) for d in defaults):
+        if not all(isinstance(x, SIMPLE) for d in defaults for x in ast.walk(d)):
             found.append(f"{node.name} tiene lógica en un valor por defecto")
         names = [ast.unparse(d) for d in node.decorator_list]
         if node not in direct:
