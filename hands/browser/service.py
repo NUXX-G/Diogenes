@@ -88,7 +88,7 @@ async def _read(page: BrowserPage) -> str | None:
 
 def _digest(text: str | None) -> str | None:
     """Huella del contenido de la página (sin los refs, que pueden renumerarse) para comprobar si una acción cambió algo."""
-    return None if text is None else hashlib.sha1(_REF_ATTR.sub("", text).encode(), usedforsecurity=False).hexdigest()
+    return None if text is None else hashlib.sha256(_REF_ATTR.sub("", text).encode()).hexdigest()
 
 
 def _changed(before: str | None, after: str | None) -> bool | None:

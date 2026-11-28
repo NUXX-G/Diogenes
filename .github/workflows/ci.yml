@@ -84,8 +84,8 @@ jobs:
       - name: pip-audit
         if: ${{ !cancelled() }}
         run: |
-          uv export --locked --no-hashes --no-emit-project --format requirements-txt > "$RUNNER_TEMP/req.txt"
-          uvx pip-audit==2.10.1 --no-deps --disable-pip -r "$RUNNER_TEMP/req.txt"
+          uv export --color never --quiet --locked --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/req.txt"
+          uvx pip-audit==2.10.1 --require-hashes --disable-pip -r "$RUNNER_TEMP/req.txt"
       - name: Traducciones
         if: ${{ !cancelled() }}
         run: uv run --no-sync python scripts/ci/traducciones.py

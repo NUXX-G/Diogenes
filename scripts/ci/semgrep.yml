@@ -40,6 +40,9 @@ rules:
       - metavariable-regex:
           metavariable: $X
           regex: ^(\w+\.)?_?(token|secret|signature|firma|totp_code|codigo_totp|hmac|mac)$
+      - metavariable-regex:
+          metavariable: $Y
+          regex: ^(?![A-Z_]+$).*  # una constante no es un secreto
       - pattern-not: $X == ""
       - pattern-not: $X != ""
       - pattern-not: $X == None
