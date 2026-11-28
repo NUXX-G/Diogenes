@@ -32,23 +32,27 @@ PYTEST_FILES = re.compile(
     r"|^tests/__init__\.py$|^(_?pytest|hypothesis)(/|\.py$)"
 )
 CI = re.compile(
-    r"^(\.github/|scripts/ci/|\.claude/|\.pre-commit-config)"
-    r"|(^|/)(\.semgrepignore|\.gitattributes|\.gitmodules|\.?ruff\.toml|\.?mypy\.ini|\.bandit)$"
+    # Cualquier fichero oculto (.coveragerc, .bandit, .semgrepignore…) puede configurar una herramienta de la CI.
+    r"^scripts/ci/|(^|/)\.(?!env\.example$|gitignore$|python-version$)"
+    r"|(^|/)(ruff\.toml|mypy\.ini|clippy\.toml|coverage\.toml)$"
 )
 # Lo que una PR de CI puede llevar además de la CI.
 CI_COMPANIONS = re.compile(r"^(tests/unidad/test_ci[^/]*\.py|CLAUDE\.md|pyproject\.toml|uv\.lock|\.gitignore)$")
 # Nunca se versionan: resultados de mutación falsos, otra configuración de uv o un conftest que altere toda la sesión.
 NEVER = re.compile(
     r"^(mutants/|\.hypothesis/|uv\.toml$)|(^|/)(conftest\.py|__pycache__/.*|pyproject\.toml/.*)$|^.+/pyproject\.toml$"
-    r"|^tests/(seguridad|contrato|fuzz)/.*\.(ini|toml|cfg)$|\.(pyc|pyo|so|pyd|dll|dylib|pth)$"
+    r"|^tests/(seguridad|contrato|fuzz)/.*\.(ini|toml|cfg)$|\.(pyc|pyo|pyi|so|pyd|dll|dylib|pth)$"
 )
+# El código Python vive en estas carpetas: un `hmac.py` o un `pyotp/` en la raíz suplantaría al de verdad.
+HOMES = ("core/", "hands/", "scripts/", "tests/", "modelos/", "android/", "docker/")
 # Formas de terminar o apagar las pruebas desde el propio código: ningún fichero puede ganar ninguna.
 TRIPWIRES = re.compile(
-    r"os\s*\._exit|\b_exit\b|pragma:[^\n]*?\bno\s*(?:mutate|cover)|pytest_plugins|^[ \t\f]*#.*?coding[:=]\s*(?!utf-?8)",
-    re.MULTILINE,
+    r"os\s*\._exit|\b_exit\b|pragma[:\s][^\n]*?\bno\s*(?:mutate|cover|branch)|"
+    r"pytest_plugins|__test__|\bdel\s+test|^[ \t\f]*#.*?coding[:=]\s*(?!utf-?8)",
+    re.MULTILINE | re.IGNORECASE,
 )
 # Y en el núcleo tampoco supresiones de los analizadores.
-CORE_TRIPWIRES = re.compile(r"nosec|nosem|type:\s*ignore|noqa|mypy:|no_type_check|ruff:|fmt:\s*off")
+CORE_TRIPWIRES = re.compile(r"nosec|nosem|type:\s*ignore|noqa|mypy:|no_type_check|ruff:|fmt:\s*off", re.IGNORECASE)
 FORBIDDEN_NAMES = re.compile(r"^\s*(?:name\s*:\s*)?[\"']?guardia[\"']?\s*(?::|$)", re.IGNORECASE | re.MULTILINE)
 # Secciones de pyproject que deciden qué se prueba: solo cambian en una PR de CI o de tests.
 FROZEN = (
@@ -137,19 +141,20 @@ def weaker(before: dict[str, Any], after: dict[str, Any], *, implementation: boo
 
 def tests_in(path: str, source: str | None) -> Counter[str]:
     """Los tests que pytest recoge de un fichero: `test_*.py`, funciones `test_*` sueltas o dentro de clases `Test*`."""
-    if source is None or not re.match(r"test_.*\.py$", path.rsplit("/", 1)[-1]):
+    if source is None or not re.match(r"(test_.*|.*_test)\.py$", path.rsplit("/", 1)[-1]):
         return Counter()
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
         return Counter()
     functions = (ast.FunctionDef, ast.AsyncFunctionDef)
-    found: Counter[str] = Counter()
+    found: set[str] = set()  # dos tests con el mismo nombre en el mismo sitio son uno: gana el último
     for node in tree.body:
-        inside = node.body if isinstance(node, ast.ClassDef) and node.name.startswith("Test") else [node]
+        collected = isinstance(node, ast.ClassDef) and (node.name.startswith("Test") or node.bases)
+        inside = node.body if isinstance(node, ast.ClassDef) and collected else [node]
         prefix = f"{node.name}." if isinstance(node, ast.ClassDef) else ""
         found.update({prefix + n.name for n in inside if isinstance(n, functions) and n.name.startswith("test")})
-    return found
+    return Counter(found)
 
 
 def lost_tests(paths: list[str], read: Read, base: str, head: str) -> list[str]:
@@ -215,6 +220,11 @@ def judge(paths: list[str], read: Read, base: str, head: str) -> list[str]:
     problems = [m] if (m := mixture(paths)) else []
     problems += [
         f"{p} no puede estar en el repo" for p in paths if NEVER.search(p.casefold()) and read(head, p) is not None
+    ]
+    problems += [
+        f"{p}: el código Python va en {', '.join(HOMES)}"
+        for p in paths
+        if p.endswith(".py") and not p.startswith(HOMES) and read(head, p) is not None
     ]
     problems += lost_tests(paths, read, base, head)
     core = core_of(read(base, "pyproject.toml"))

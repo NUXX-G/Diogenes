@@ -64,7 +64,7 @@ def run(root: Path) -> list[str]:
         env = {k: v for k, v in os.environ.items() if k not in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS")}
         done = subprocess.run(
             [
-                *(sys.executable, "-m", "pytest", "-q", "-c", str(config), f"--rootdir={root.as_posix()}"),
+                *(sys.executable, "-P", "-m", "pytest", "-q", "-c", str(config), f"--rootdir={root.as_posix()}"),
                 *("--noconftest", "-p", "no:cacheprovider", "--strict-markers"),
                 *("-o", "xfail_strict=true", "--runxfail", f"--junitxml={report}", *map(str, files)),
             ],

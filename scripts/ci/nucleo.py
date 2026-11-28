@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
+# Biblioteca estándar, pero sirve para cargar cualquier cosa sin que se vea en un import.
+DYNAMIC = ("importlib", "builtins", "runpy", "pkgutil", "zipimport", "imp", "ctypes", "marshal", "pickle")
 TESTS = ("tests/seguridad", "tests/contrato", "tests/unidad/trust")
 
 
@@ -45,7 +47,7 @@ def problems(root: Path, core: str, max_lines: int, allowed: list[str]) -> list[
     for file in files:
         for module in sorted(imports(file.read_text(encoding="utf-8"))):
             own = module == package or module.startswith(f"{package}.")
-            standard = module.split(".")[0] in sys.stdlib_module_names and module != "importlib"
+            standard = module.split(".")[0] in sys.stdlib_module_names and module.split(".")[0] not in DYNAMIC
             if not own and not standard and module.split(".")[0] not in allowed:
                 found.append(f"{file.relative_to(root).as_posix()} importa {module}")
     return found
@@ -60,12 +62,16 @@ def main() -> int:
     found = [p for c in cores for p in problems(ROOT, c, settings["max_lineas"], settings["dependencias"])]
     print("\n".join(found) or "Núcleo: tamaño y dependencias en orden.")
     tests = [t for t in TESTS if any((ROOT / t).rglob("test_*.py"))]
-    cover = [sys.executable, "-m", "coverage"]
+    # -P: la raíz del repo no entra en sys.path antes que los paquetes de verdad
+    cover = [sys.executable, "-P", "-m", "coverage"]
+    rcfile = "--rcfile=pyproject.toml"
     ran = subprocess.run(
-        [*cover, "run", "--branch", f"--source={','.join(cores)}", "-m", "pytest", "-q", *tests], cwd=ROOT, check=False
+        [*cover, "run", rcfile, "--branch", f"--source={','.join(cores)}", "-m", "pytest", "-q", *tests],
+        cwd=ROOT,
+        check=False,
     )
     report = subprocess.run(
-        [*cover, "report", "--show-missing", "--skip-covered", f"--fail-under={settings['cobertura']}"],
+        [*cover, "report", rcfile, "--show-missing", "--skip-covered", f"--fail-under={settings['cobertura']}"],
         cwd=ROOT,
         check=False,
     )
