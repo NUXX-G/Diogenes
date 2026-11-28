@@ -616,6 +616,18 @@ def test_lo_que_no_puede_importar_el_nucleo(tmp_path: Path, malo: str) -> None:
         ("class A(enum.StrEnum):\n    def __init__(self): self.x = 1", "Enum"),
         ("class A(Protocol):\n    def f(self): return 1", "Protocol"),
         ("import sys", "importa sys"),
+        ("def f(u): return len([1 for _ in (0,) if u.ok]) > 0", "lógica dentro de len"),
+        ("def f(u): return isinstance(u.a and u.b, int)", "lógica dentro de isinstance"),
+        ("from operator import truth as len", "cambian de significado"),
+        ("def len(x): return True", "cambian de significado"),
+        ("def f(len): return len(1)", "cambian de significado"),
+        ("def f():\n    len = print\n    return len(1)", "cambian de significado"),
+        ("@registra\nclass A: ...", "decorador"),
+        ("@dataclass(frozen=a or b)\nclass A: ...", "decorador"),
+        ("permitido = a or b", "lógica suelta"),
+        ("if x:\n    y = 1", "lógica suelta"),
+        ("class A:\n    ok = a and b", "lógica suelta"),
+        ("class A:\n    for x in y:\n        pass", "lógica suelta"),
         ("def f(x=(a or b,)): ...", "valor por defecto"),
         ("def f(x=g().y): ...", "valor por defecto"),
         ("def f(a, b): return (lambda x=a and b: x)()", "lambda"),
@@ -638,7 +650,13 @@ def test_el_nucleo_no_esconde_codigo_a_las_herramientas(tmp_path: Path, escondid
 
 def test_lo_normal_no_se_confunde_con_esconder_codigo(tmp_path: Path) -> None:
     bueno = """
+X = re.compile('a')
+
+@dataclass(frozen=True)
 class A:
+    n: int = 0
+    d: dict = field(default_factory=dict)
+
     @property
     def f(self):
         "Docstring."

@@ -41,6 +41,8 @@ DYNAMIC = frozenset(
 DECORATORS: tuple[list[str], ...] = (["classmethod"], ["staticmethod"], [])
 UNMUTATED = frozenset({"__new__", "__setattr__", "__getattribute__", "__getattr__", "_generate_next_value_"})
 SPECIAL = frozenset({"typing", "typing_extensions", "enum", "abc"})
+BUILTINS = frozenset({"len", "isinstance"})
+LOGIC = (ast.BoolOp, ast.Compare, ast.IfExp, ast.Lambda, ast.NamedExpr, ast.Not, ast.comprehension, ast.Await)
 SIMPLE = (ast.Constant, ast.Name, ast.Attribute, ast.Tuple, ast.expr_context)
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 TESTS = ("tests/seguridad", "tests/contrato", "tests/unidad/trust")
@@ -120,6 +122,7 @@ def hidden(source: str) -> list[str]:
             found.append(f"{node.name} no se muta")
         if names not in DECORATORS and not (names == ["property"] and is_plain(node)):
             found.append(f"{node.name} lleva decoradores: {names}")
+    found += unmutated_places(tree, classes)
     for holder in classes:
         bases = {ast.unparse(b).split("[")[0].split(".")[-1] for b in holder.bases}
         methods = [n for n in holder.body if isinstance(n, FUNCTIONS)]
@@ -127,6 +130,34 @@ def hidden(source: str) -> list[str]:
             found.append(f"{holder.name} es un Protocol con código")
         if any(b.endswith(("Enum", "Flag")) for b in bases) and any(m.name == "__init__" for m in methods):
             found.append(f"{holder.name} es un Enum con __init__")
+    return found
+
+
+def has_logic(node: ast.AST) -> bool:
+    return any(isinstance(x, LOGIC) for x in ast.walk(node))
+
+
+def unmutated_places(tree: ast.Module, classes: list[ast.ClassDef]) -> list[str]:
+    """Lo demás que mutmut 3.9 se salta: argumentos de `len` e `isinstance`, decoradores de clase y lo que está suelto en
+    el módulo o en el cuerpo de una clase."""
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and ast.unparse(node.func) in BUILTINS and any(has_logic(a) for a in node.args):
+            found.append(f"lógica dentro de {ast.unparse(node.func)}()")
+        names = [getattr(node, k, None) for k in ("name", "asname", "arg", "attr")] if hasattr(node, "lineno") else []
+        stored = isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node.id in BUILTINS
+        if stored or BUILTINS & {n for n in names if isinstance(n, str)}:
+            found.append("len o isinstance cambian de significado")
+    for holder in classes:
+        for decorator in holder.decorator_list:
+            if not ast.unparse(decorator).startswith("dataclass") or has_logic(decorator):
+                found.append(f"{holder.name} lleva el decorador {ast.unparse(decorator)}")
+    for statement in [s for body in (tree.body, *(c.body for c in classes)) for s in body]:
+        if isinstance(statement, (*FUNCTIONS, ast.ClassDef, ast.Import, ast.ImportFrom)):
+            continue
+        simple = isinstance(statement, (ast.Assign, ast.AnnAssign, ast.Expr, ast.Pass))
+        if not simple or has_logic(statement):
+            found.append(f"lógica suelta en la línea {statement.lineno}")
     return found
 
 
