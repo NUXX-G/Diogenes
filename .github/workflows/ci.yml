@@ -1,0 +1,171 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_PYTHON_PREFERENCE: only-managed
+  PYTHONUTF8: "1"
+  FORCE_COLOR: "0"
+
+jobs:
+  # Los tests protegidos solo cambian en PR propias del escritor de tests. El guion se lee de la rama base, no de la PR:
+  # así una PR no puede aflojar la comprobación que la juzga.
+  protegidos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tests protegidos y cadenas
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          git cat-file -e "$BASE:scripts/ci/protegidos.py" 2>/dev/null \
+            && git show "$BASE:scripts/ci/protegidos.py" > "$RUNNER_TEMP/protegidos.py" \
+            || cp scripts/ci/protegidos.py "$RUNNER_TEMP/protegidos.py"
+          python3 -I "$RUNNER_TEMP/protegidos.py" "$BASE" HEAD
+
+  python:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+        python: ["3.12", "3.14"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ruff format --check .
+      - run: uv run --no-sync pytest -q -rs
+
+  analisis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked
+      - name: mypy
+        if: ${{ !cancelled() }}
+        run: uvx mypy==2.4.1 --python-executable .venv/bin/python --platform win32
+      - name: bandit
+        if: ${{ !cancelled() }}
+        run: uvx bandit==1.9.4 -q -c pyproject.toml -r core hands scripts
+      - name: semgrep
+        if: ${{ !cancelled() }}
+        run: uvx semgrep==1.187.0 scan --error --metrics=off --config p/python --config p/security-audit --config scripts/ci/semgrep.yml core hands scripts
+      - name: pip-audit
+        if: ${{ !cancelled() }}
+        run: |
+          uv export --locked --no-hashes --no-emit-project --format requirements-txt > "$RUNNER_TEMP/req.txt"
+          uvx pip-audit==2.10.1 --no-deps --disable-pip -r "$RUNNER_TEMP/req.txt"
+      - name: Traducciones
+        if: ${{ !cancelled() }}
+        run: uv run --no-sync python scripts/ci/traducciones.py
+
+  mutacion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked
+      - name: mutmut en el núcleo de confianza
+        run: uv run --no-sync python scripts/ci/mutacion.py
+
+  fuzzing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked
+      - name: Fuzzing (Hypothesis) de firmas, tokens y mensajes
+        env:
+          HYPOTHESIS_PROFILE: ci
+        run: |
+          set -e
+          if compgen -G "tests/**/fuzz_*.py" > /dev/null || compgen -G "tests/fuzz/test_*.py" > /dev/null; then
+            uv run --no-sync pytest -q tests/fuzz
+          else
+            echo "Aún no hay nada que fuzzear (llega con feat/confianza)."
+          fi
+
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: clippy, tests y auditoría
+        run: |
+          set -euo pipefail
+          if [ ! -f nodo/Cargo.toml ]; then echo "Aún no hay código Rust (feat/nodos)."; exit 0; fi
+          cd nodo
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo install --locked cargo-audit@0.21.2
+          cargo audit
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compilar y probar
+        run: |
+          set -euo pipefail
+          if [ ! -f android/gradlew ]; then echo "Aún no hay app Android (feat/app-android)."; exit 0; fi
+          cd android && bash ./gradlew --no-daemon test assembleDebug
+
+  # La única comprobación obligatoria de main: junta todas. Un trabajo saltado o cancelado también es un fallo.
+  ci:
+    if: ${{ always() }}
+    needs: [protegidos, python, analisis, mutacion, fuzzing, rust, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Todo en verde
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          python3 -c 'import json,os,sys; r=json.loads(os.environ["RESULTS"]); sys.exit(0 if r and set(r)=={"success"} else 1)'
