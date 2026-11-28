@@ -74,7 +74,7 @@ def is_plain(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     """Una propiedad sin lógica: solo devuelve un atributo, una llamada a un método propio sin argumentos o una f-string
     de atributos. Lo que decide algo va en un método, donde mutmut lo ve."""
     body = [n for n in node.body if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
-    if len(body) != 1 or not isinstance(body[0], ast.Return):
+    if ast.unparse(node.args) != "self" or len(body) != 1 or not isinstance(body[0], ast.Return):
         return False
     value = body[0].value
     if isinstance(value, ast.Call) and not value.args and not value.keywords:
@@ -118,7 +118,7 @@ def hidden(source: str) -> list[str]:
         if names not in DECORATORS and not (names == ["property"] and is_plain(node)):
             found.append(f"{node.name} lleva decoradores: {names}")
     for holder in classes:
-        bases = {ast.unparse(b).split(".")[-1].split("[")[0] for b in holder.bases}
+        bases = {ast.unparse(b).split("[")[0].split(".")[-1] for b in holder.bases}
         methods = [n for n in holder.body if isinstance(n, FUNCTIONS)]
         if "Protocol" in bases and any(ast.unparse(s) != "..." for m in methods for s in m.body):
             found.append(f"{holder.name} es un Protocol con código")
