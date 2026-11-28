@@ -41,7 +41,7 @@ Reglas:
 
 ## Arquitectura
 
-Objetivo, pensado para CPU. Hoy existen el router N0, el planificador, la puerta, las recetas, el pánico, `hands-mcp` (apps, web, navegador, cierres, multimedia) y Ollama nativo; el resto llega con las fases de la hoja de ruta.
+Objetivo, pensado para CPU. Hoy existen el router N0, el planificador, la puerta, las recetas, el pánico, `hands-mcp` (apps, web, navegador, cierres, multimedia) y Ollama nativo; el resto llega con los bloques de la hoja de ruta.
 
 ```
   VOZ (hilo de audio en core)            TEXTO / REMOTO                    OBSERVADORES
@@ -221,7 +221,7 @@ El PC de clase manda sobre todo lo demás: HP ProDesk 400 G5, i5-8600 (6 núcleo
 - **A medir**: `OLLAMA_FLASH_ATTENTION=1` y `OLLAMA_KV_CACHE_TYPE=q8_0` (con un `ollama serve` propio lanzado desde el repo en otro puerto, nada global); `llama-server` con `-t 6`, `--cache-reuse`, `--mlock`, dos slots con prefijo fijo y `--slot-save-path` (se cambia solo si gana ≥ 30 % o resuelve el arranque en frío, y si la política del centro deja ejecutarlo); cuantización Q4_K_M frente a Q4_0 y Q8_0.
 - **Candidatos**: LFM2.5-8B-A1B (primero), LFM2.5-2.6B, `gemma4:e2b`, `qwen3:1.7b` sin thinking y el Granite pequeño con herramientas. Qwen3-30B-A3B no cabe en 16 GB. Un modelo pequeño para N2 junto al de planificar solo si baja la charla de 6 s a menos de 3 s.
 - **Con GPU**: un 8B en Q4 (o Gemma 4 E4B con visión); el tamaño del prompt deja de mandar.
-- **Nube** (solo modo personal, fase de nube): `OpenAICompatProvider` desactivado por defecto, con caída a local, filtro de datos y la misma puerta. Las cifras de los tiers gratuitos cambian y las fuentes no coinciden: se comprueban con la clave en la mano.
+- **Nube** (solo modo personal, bloque 4): `OpenAICompatProvider` desactivado por defecto, con caída a local, filtro de datos y la misma puerta. Las cifras de los tiers gratuitos cambian y las fuentes no coinciden: se comprueban con la clave en la mano.
 
 ### Qué sirve también a la versión de clase
 
@@ -266,14 +266,14 @@ diogenes/
 
 ## Revisión sin humanos
 
-Ninguno de los dos sabemos lo suficiente para revisar PR, así que la revisión la hace un sistema de agentes (`.claude/agents/`) y la CI. **Aviso: esta revisión es automática y no sustituye a un experto humano en seguridad.** Reduce errores; no demuestra que no los haya.
+Ninguno de los dos sabe lo suficiente para revisar PR, así que la revisión la hace un sistema de agentes (`.claude/agents/`) y la CI. **Aviso: esta revisión es automática y no sustituye a un experto humano en seguridad.** Reduce errores; no demuestra que no los haya.
 
-- **Autor**: el único que escribe código. No toca `tests/seguridad/` ni `tests/contrato/`; sus tests van en `tests/unidad/`.
+- **Autor**: el único que escribe código. No toca `tests/seguridad/`, `tests/contrato/` ni `tests/fuzz/`; sus tests van en `tests/unidad/`.
 - **Escritor de tests**: otro agente, sin ver la implementación, escribe antes los tests de seguridad y de contrato a partir de la especificación. Van en su propia PR (la guardia falla si una PR los mezcla con otra cosa). Hasta que existe el módulo se saltan con `importorskip`; con el módulo presente, nada se salta (`scripts/ci/ejecutados.py`, con su propia configuración de pytest). Sus dobles van en esos mismos directorios.
 - **Revisores** (seguridad, lógica, tests, idiomas), **atacante** y **verificador**: contexto limpio y solo lectura. Lo que encuentra el atacante se convierte en test.
 - Una PR se fusiona (`gh pr merge --squash --delete-branch -R NUXX-G/Diogenes`) solo con las cuatro condiciones: CI en verde, todos los revisores aprueban, el atacante no deja nada abierto y un revisor nuevo confirma que lo encontrado está arreglado. Nunca en rojo.
 - **CI** (`.github/workflows/ci.yml`): ruff y pytest en Windows, Ubuntu y macOS con Python 3.12 y 3.14; mypy, bandit, semgrep, pip-audit y traducciones; mutmut en el núcleo; fuzzing con Hypothesis; cargo clippy/test/audit y Gradle cuando existan. `main` está protegida: solo entra por PR con el trabajo `ci` en verde, también para administradores.
-- **Guardia** (`.github/workflows/guardia.yml` + `scripts/ci/protegidos.py`): corre con `pull_request_target`, o sea, con el workflow y el guion de `main`, y solo lee la PR como datos. Una PR es de tests protegidos, de CI o de implementación, nunca una mezcla; y ninguna puede bajar `minimo`, sacar algo del núcleo, añadir excepciones a bandit ni borrar un workflow o un test protegido, ni meter `conftest.py`, `os._exit` o dependencias de fuera de PyPI. `main` exige `ci` y `guardia`. Cada veredicto cita el SHA revisado y se fusiona con `--match-head-commit <sha>`.
+- **Guardia** (`.github/workflows/guardia.yml` + `scripts/ci/protegidos.py`): corre con `pull_request_target`, o sea, con el workflow y el guion de `main`, y solo lee la PR como datos. Una PR es de tests protegidos, de CI o de implementación, nunca una mezcla; y ninguna puede bajar `minimo`, sacar algo del núcleo, ampliar `skips` o `exclude_dirs` de bandit ni borrar un workflow o un test protegido, ni meter `conftest.py`, `os._exit` o dependencias de fuera de PyPI. Desde la fusión del bloque 1, `main` exige `ci` y `guardia`. Cada veredicto cita el SHA revisado y se fusiona con `--match-head-commit <sha>`.
 - **Límites conocidos**: el trabajo `ci` sale del `ci.yml` de la propia PR, y GitHub no distingue un `guardia` verdadero de otro que publique esa misma PR (haría falta una GitHub App propia, que solo puede crear el dueño). El código de una PR también puede falsear su propio informe de tests. Por eso la CI solo cambia en PR propias, que el revisor de seguridad y el atacante miran línea a línea.
 - **Ojo con `gh`**: este clon tiene dos remotos y `gh` elige por defecto el de clase. Siempre `-R NUXX-G/Diogenes` y `git push personal`. Nada se sube a `clase`. El repo personal es público: ni datos personales ni nombres de equipos en commits, tests o PR.
 
@@ -333,16 +333,18 @@ Solo repos oficiales, clonados fuera del repo y solo para leer: no se ejecuta na
 | Proyecto | Repo oficial | Licencia | Qué tomamos | Bloque | Estado |
 |---|---|---|---|---|---|
 | OpenClaw | github.com/openclaw/openclaw | MIT | Canales, habilidades, emparejamiento, sesiones; sus ataques publicados, a tests | 2, 13, 14, 22 | Leído; ataques recogidos |
-| NanoClaw (NanoCo) | por comprobar | por comprobar | Núcleo mínimo, contenedor por agente, pasarela de credenciales | 2, 4, 17 | Pendiente |
-| IronClaw (NEAR AI) | por comprobar | por comprobar | Sandbox WASM con permisos, credenciales que la herramienta no ve | 2, 22 | Pendiente |
-| ZeroClaw | por comprobar | por comprobar | Sandbox del SO, recibos firmados para la auditoría | 2, 7, 13 | Pendiente |
-| Hermes Agent (Nous Research) | por comprobar | por comprobar | Versiones y mejora de recetas | 2, 15 | Pendiente |
-| Moltis | por comprobar | por comprobar | Passkeys, sandbox elegible, binario único | 5, 9, 13 | Pendiente |
-| OpenFang | por comprobar | por comprobar | Rutinas y permisos por capacidad | 11, 18 | Pendiente |
-| nanobot (HKUDS) | por comprobar | por comprobar | Proveedores locales | 4 | Pendiente |
-| PicoClaw (Sipeed) | por comprobar | por comprobar | Huella mínima (Raspberry Pi) | 13 | Pendiente |
-| Agent Zero | por comprobar | por comprobar | Espacio aislado para agentes CLI | 4 | Pendiente |
-| CaMeL (Google DeepMind) | artículo | — | Separación planificador / lector | 2 | Pendiente |
+| NanoClaw (NanoCo) | github.com/nanocoai/nanoclaw | MIT | Lo no montado no existe; abrir rutas por descriptor sin seguir enlaces; credenciales fuera del agente | 2, 4, 17 | Seguridad leída |
+| IronClaw (NEAR AI) | github.com/nearai/ironclaw | Apache-2.0 | Credenciales que inyecta el anfitrión tras validar el destino (y cada redirección); entorno de procesos en lista blanca; entradas acotadas antes de transformarlas | 2, 22 | Seguridad leída |
+| ZeroClaw | github.com/zeroclaw-labs/zeroclaw | Apache-2.0 | Recibo HMAC por herramienta → auditoría con firma; sandbox del SO | 2, 7, 13 | Seguridad leída |
+| Hermes Agent (Nous Research) | github.com/NousResearch/hermes-agent | MIT | Decir qué capa es frontera y cuál solo ayuda; versiones de recetas | 2, 15 | Seguridad leída |
+| Moltis | github.com/moltis-org/moltis | MIT | Passkeys para la web; confianza por procedencia y re-aprobación si cambia un plugin | 5, 9, 13 | Seguridad leída |
+| OpenFang | github.com/RightNow-AI/openfang | Apache-2.0 | Permisos por capacidad, cadena de hash en la auditoría | 11, 18 | Índice leído |
+| nanobot (HKUDS) | github.com/HKUDS/nanobot | MIT | Guardas contra SSRF en un solo sitio; proveedores locales | 4 | Seguridad leída |
+| PicoClaw (Sipeed) | github.com/sipeed/picoclaw | MIT | Huella mínima (Raspberry Pi) | 13 | Pendiente |
+| Agent Zero | github.com/agent0ai/agent-zero | MIT (GitHub no la reconoce) | Espacio aislado para agentes CLI | 4 | Pendiente |
+| CaMeL (Google DeepMind) | arXiv 2503.18813; github.com/google-research/camel-prompt-injection | por comprobar | Procedencia **y lectores** por valor; el lector solo devuelve su esquema más «me falta información»; sin mensajes libres hacia el planificador; los errores que dependen de datos se ocultan | 2 | Artículo leído |
+
+Descartado: de OpenClaw, la confianza en localhost y las autoaprobaciones; de Hermes, que la aprobación no sea frontera (aquí lo es, porque está en código y fuera del modelo); de ZeroClaw, el recibo con clave efímera que ve el modelo y la autonomía «Full»; de OpenFang y Moltis, los escáneres de inyección como defensa (aquí, solo capa extra). Limitación heredada de CaMeL: los canales laterales (qué herramienta se llama, si hay error, cuánto tarda) no se cierran del todo.
 
 ## Personaje (opcional, bloques 20 y 21)
 

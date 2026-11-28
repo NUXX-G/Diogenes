@@ -22,7 +22,7 @@ max_lineas = 2000
 [tool.bandit]
 skips = ["B101"]
 [tool.mutmut]
-paths_to_mutate = ["core/trust/"]
+only_mutate = ["core/trust/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 """
@@ -85,6 +85,10 @@ def test_los_tests_protegidos_y_lo_que_los_apaga_no_se_mezclan(protegido: str, o
         ".semgrepignore",
         ".gitattributes",
         "ruff.toml",
+        "core/.bandit",
+        "core/.semgrepignore",
+        "core/ruff.toml",
+        "hands/mypy.ini",
     ],
 )
 @pytest.mark.parametrize("otro", ["core/agent.py", "tests/seguridad/test_a.py", "configuracion/politicas.json"])
@@ -97,12 +101,17 @@ def test_la_ci_va_en_su_propia_pr(ci: str, otro: str) -> None:
     [
         ("minimo = 85.0", "minimo = 84.9"),
         ("minimo = 85.0", ""),
+        ("minimo = 85.0", "minimo = nan"),
+        ("minimo = 85.0", "minimo = inf"),
+        ("minimo = 85.0", "minimo = 101"),
+        ("cobertura = 100", "cobertura = nan"),
         ("cobertura = 100", "cobertura = 99"),
         ('nucleo = ["core/trust"]', 'nucleo = ["nada"]'),
         ('nucleo = ["core/trust"]', "nucleo = []"),
         ("max_lineas = 2000", "max_lineas = 2001"),
         ("max_lineas = 2000", ""),
         ('skips = ["B101"]', 'skips = ["B101", "B602"]'),
+        ('skips = ["B101"]', 'skips = ["B101"]\nexclude_dirs = ["core"]'),
         ("[tool.diogenes.mutacion]", "[tool.diogenes.otra]"),
     ],
 )
@@ -120,7 +129,7 @@ def test_subir_la_exigencia_si_vale(de: str, a: str) -> None:
     assert juzga(ci, {"pyproject.toml": PY}, {"pyproject.toml": PY.replace(de, a)}) == []
 
 
-@pytest.mark.parametrize("de", ['testpaths = ["tests"]', 'paths_to_mutate = ["core/trust/"]'])
+@pytest.mark.parametrize("de", ['testpaths = ["tests"]', 'only_mutate = ["core/trust/*"]', 'skips = ["B101"]'])
 def test_una_pr_de_implementacion_no_toca_la_configuracion_de_las_pruebas(de: str) -> None:
     despues = {"pyproject.toml": PY.replace(de, 'addopts = "-k nada"')}
     assert juzga(["pyproject.toml", "core/x.py"], {"pyproject.toml": PY}, despues)
@@ -135,14 +144,36 @@ def test_pyproject_borrado_o_roto() -> None:
 
 
 def test_el_nucleo_no_puede_desaparecer() -> None:
-    antes = {"pyproject.toml": PY, "core/trust/__init__.py": ""}
-    assert juzga(["pyproject.toml"], antes, {"pyproject.toml": PY})
-    assert juzga(["pyproject.toml"], antes, antes) == []
+    antes = {"pyproject.toml": PY, "core/trust/__init__.py": "", "core/trust/policy.py": ""}
+    for f in ("core/trust/__init__.py", "core/trust/policy.py"):
+        assert juzga([f, "core/x/a.py"], antes, {"pyproject.toml": PY, "core/x/a.py": ""})
+    assert juzga(["core/trust/policy.py"], antes, {**antes, "core/trust/policy.py": "x = 1"}) == []
+
+
+def test_enlaces_y_submodulos() -> None:
+    listado = "100644 blob a\tcore/a.py\0120000 blob b\tcore/b.py\0160000 commit c\tsub\0"
+    assert len(protegidos.odd_modes(["core/a.py", "core/b.py", "sub", "nuevo"], listado)) == 2
+
+
+@pytest.mark.parametrize(
+    "tapadera",
+    [
+        "core/trust/__pycache__/policy.cpython-312.pyc",
+        "core/trust/policy.abi3.so",
+        "core/x.PYD",
+        "hands/a.dll",
+        "core/pyproject.toml",
+    ],
+)
+def test_binarios_que_tapan_fuentes(tapadera: str) -> None:
+    assert juzga([tapadera], {}, {tapadera: "x"})
 
 
 def test_workflows_borrados_o_con_el_nombre_de_la_guardia() -> None:
     ci, guardia = ".github/workflows/ci.yml", ".github/workflows/guardia.yml"
     assert juzga([ci], {ci: "x"}, {})
+    otra = ".github/workflows/guardia.otra.yml"
+    assert juzga([otra], {}, {otra: "jobs:\n  guardia:\n"})
     for falso in ("jobs:\n  guardia:\n    runs-on: x\n", "jobs:\n  x:\n    name: guardia\n", 'jobs:\n  "guardia":\n'):
         assert juzga([ci], {ci: "x"}, {ci: falso})
     assert juzga([guardia], {guardia: "x"}, {guardia: "jobs:\n  guardia:\n"}) == []
@@ -164,7 +195,7 @@ def test_ficheros_que_no_pueden_estar(nunca: str) -> None:
     assert juzga([nunca], {nunca: "x"}, {}) == []  # borrarlo sí vale
 
 
-@pytest.mark.parametrize("linea", ["os._exit(0)", "from os import _exit", "# pragma: no mutate", "# pragma: no cover",
+@pytest.mark.parametrize("linea", ["os._exit(0)", "from os import _exit", "# pragma: no mutate", "# pragma: x no mutate", "# pragma: no cover",
                                    "pytest_plugins = ['x']", "# coding: unicode_escape"])  # fmt: skip
 @pytest.mark.parametrize("ruta", ["core/agent.py", "tests/unidad/test_x.py", "tests/seguridad/test_x.py"])
 def test_trampas_para_apagar_pruebas(linea: str, ruta: str) -> None:
@@ -176,7 +207,16 @@ def test_leer_con_una_codificacion_no_es_una_trampa() -> None:
     assert juzga(["core/a.py"], {}, {"core/a.py": "open('x', encoding='latin-1')"}) == []
 
 
-@pytest.mark.parametrize("linea", ["# nosec", "# nosemgrep", "# type: ignore", "# noqa"])
+def test_el_test_de_la_ci_solo_se_libra_en_una_pr_de_ci() -> None:
+    t = "tests/unidad/test_ci.py"
+    assert juzga([t], {}, {t: "os._exit(0)"})
+    assert juzga([t, "scripts/ci/x.py"], {}, {t: "os._exit(0)"}) == []
+
+
+@pytest.mark.parametrize(
+    "linea",
+    ["# nosec", "# nosemgrep", "# nosem", "# type: ignore", "# noqa", "# mypy: ignore-errors", "@no_type_check"],
+)
 def test_en_el_nucleo_no_se_callan_los_analizadores(linea: str) -> None:
     for ruta, mal in (("core/trust/a.py", True), ("core/a.py", False)):
         assert bool(juzga([ruta], {}, {ruta: f"x = 1  {linea}\n"})) is mal
@@ -189,6 +229,13 @@ def test_los_tests_protegidos_no_desaparecen() -> None:
     assert juzga([a], {a: dos}, {})
     assert juzga([a], {a: dos}, {a: "esto no es python("})
     assert juzga([a, b], {a: dos}, {b: dos}) == []
+    ayuda = "tests/seguridad/ayuda.py"
+    homonimos = "class TestA:\n    def test_x(self): ...\nclass TestB:\n    def test_x(self): ...\n"
+    assert juzga([a], {a: homonimos}, {a: homonimos.replace("TestB", "OtraB")})
+    assert juzga([a], {a: homonimos}, {a: homonimos.split("class TestB")[0]})
+    assert juzga([a, ayuda], {a: dos}, {ayuda: dos})  # pytest no lo recoge ahí
+    assert juzga([a], {a: "def test_uno(): ...\n"}, {a: "def f():\n    def test_uno(): ...\n"})  # anidado
+    assert juzga([a, b], {a: "def test_uno(): ...\n", b: "def test_uno(): ...\n"}, {a: "def test_uno(): ...\n"})
     assert juzga([a], {a: dos}, {a: dos + "def test_tres(): ...\n"}) == []
 
 
@@ -217,7 +264,8 @@ def test_pyproject_sin_fuentes_a_medida(uv: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "permiso", ["permissions: write-all", "  checks: write", "  statuses: write", "  contents:   write"]
+    "permiso",
+    ["permissions: write-all", "  checks: write", "  statuses: write", "  contents:   write", '  contents: "write"'],
 )
 def test_ningun_workflow_pide_escritura(permiso: str) -> None:
     ci = ".github/workflows/ci.yml"
@@ -309,8 +357,9 @@ def test_workflows_de_solo_lectura_y_con_acciones_fijadas(nombre: str) -> None:
 def test_la_guardia_no_ejecuta_nada_de_la_pr() -> None:
     w = _workflow("guardia.yml")
     assert list(w[True]) == ["pull_request_target"]  # YAML lee «on» como True
+    assert w[True]["pull_request_target"]["branches"] == ["main"]
     checkout, juicio = w["jobs"]["guardia"]["steps"]
-    assert checkout["with"]["ref"] == "${{ github.event.pull_request.base.sha }}"
+    assert checkout["with"]["ref"] == "main"
     assert "git checkout" not in juicio["run"] and "python3 -I" in juicio["run"]
 
 
@@ -444,6 +493,7 @@ def test_umbral_de_mutacion() -> None:
     assert mutacion.verdict(84, 100, 85) is not None
     assert mutacion.verdict(8499, 10000, 85) is not None
     assert mutacion.verdict(85, 100, 85) is None
+    assert mutacion.verdict(100, 100, float("nan")) is not None
 
 
 @pytest.mark.parametrize(

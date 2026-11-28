@@ -21,11 +21,13 @@ from defusedxml import ElementTree as ET  # type: ignore[import-untyped]
 ROOT = Path(__file__).resolve().parents[2]
 DIRS = ("tests/seguridad", "tests/contrato", "tests/fuzz")
 MISSING = re.compile(r"could not import '([\w.]+)'")
-CONFIG = "[pytest]\nasyncio_mode = auto\nasyncio_default_fixture_loop_scope = function\npythonpath = {root}\n"
+CONFIG = "[pytest]\nasyncio_mode = auto\nasyncio_default_fixture_loop_scope = function\npythonpath = '{root}'\n"
 
 
 def test_files(root: Path) -> list[Path]:
-    return sorted(f for d in DIRS for f in (root / d).rglob("test_*.py"))
+    return sorted(
+        f for d in DIRS for f in (root / d).rglob("*.py") if f.name.startswith("test_") or f.name.endswith("_test.py")
+    )
 
 
 def exists(module: str, root: Path) -> bool:
@@ -79,7 +81,10 @@ def run(root: Path) -> list[str]:
 
 def main() -> int:
     found = run(ROOT)
-    print("\n".join(found) or f"Tests protegidos: se ejecutan todos ({len(test_files(ROOT))} ficheros).")
+    print(
+        "\n".join(found)
+        or f"Tests protegidos: {len(test_files(ROOT))} ficheros en orden (solo se saltan los de módulos por hacer)."
+    )
     return 1 if found else 0
 
 

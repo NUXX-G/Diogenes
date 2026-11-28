@@ -51,9 +51,12 @@ no_implicit_optional = true
 skips = ["B101", "B404", "B603", "B606", "B607"]
 
 [tool.mutmut]
-paths_to_mutate = ["core/trust/"]
-also_copy = ["hands/", "core/", "configuracion/", "tests/"]
-tests_dir = ["tests/seguridad/", "tests/contrato/", "tests/unidad/"]
+source_paths = ["core/"]
+only_mutate = ["core/trust/*"]
+also_copy = ["hands/", "configuracion/", "tests/"]
+pytest_add_cli_args_test_selection = ["tests/seguridad/", "tests/contrato/", "tests/unidad/trust/"]
+use_git_change_detection = false
+timeout_constant = 5.0
 
 [tool.diogenes.mutacion]
 # Qué ficheros son el núcleo y qué tanto por ciento de sus mutantes tienen que matar los tests. La guardia falla si `minimo`

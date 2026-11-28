@@ -5,6 +5,7 @@ name: Guardia
 # lectura, y los datos de la PR llegan por variables de entorno, nunca dentro del guion.
 on:
   pull_request_target:
+    branches: [main] # una PR contra otra rama la juzgaría el guion de esa rama
     types: [opened, synchronize, reopened, edited]
 
 permissions:
@@ -17,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: main
           fetch-depth: 0
           persist-credentials: false
       - name: Lee la PR como datos y la juzga con el guion de main

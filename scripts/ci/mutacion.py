@@ -9,6 +9,7 @@ probar ninguno. `minimo` es el tanto por ciento de mutantes que hay que matar y 
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,8 @@ def score(stats: dict[str, Any]) -> tuple[int, int]:
 
 def verdict(dead: int, total: int, minimum: float) -> str | None:
     """Por qué no vale, o None."""
+    if not (math.isfinite(minimum) and 0 <= minimum <= 100):
+        return f"el mínimo no vale: {minimum}"
     if total == 0:
         return "mutmut no ha probado ningún mutante"
     percent = 100 * dead / total
