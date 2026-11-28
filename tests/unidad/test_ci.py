@@ -590,28 +590,66 @@ def test_lo_que_no_puede_importar_el_nucleo(tmp_path: Path, malo: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "escondido",
+    ("escondido", "motivo"),
     [
-        "TYPE_CHECKING = True\nif TYPE_CHECKING:\n    def f(): return 1",
-        "from typing import TYPE_CHECKING",
-        "def f(a,  # pragma\n  nocover=1): ...",
-        "if True:\n    def f(): return 1",
-        "def f():\n    def g(): return 1\n    return g",
-        "class A:\n    class B:\n        def f(self): ...",
-        "@decorador\ndef f(): ...",
-        "class A:\n    @functools.cache\n    def f(self): ...",
-        "import sys",
+        ("TYPE_CHECKING = True\nif TYPE_CHECKING:\n    x = 1", "TYPE_CHECKING"),
+        ("from typing import TYPE_CHECKING", "TYPE_CHECKING"),
+        ("def f(a,  # pragma\n  nocover=1): ...", "pragma"),
+        ("if True:\n    def f(): return 1", "primer nivel"),
+        ("def f():\n    def g(): return 1\n    return g", "primer nivel"),
+        ("class A:\n    class B:\n        x = 1", "primer nivel"),
+        ("@decorador\ndef f(): ...", "decoradores"),
+        ("class A:\n    @functools.cache\n    def f(self): ...", "decoradores"),
+        ("class A:\n    @classmethod\n    @property\n    def f(self): return self.a", "decoradores"),
+        ("class A:\n    @property\n    def f(self): return self.a and self.b", "decoradores"),
+        ("class A:\n    @property\n    def f(self): return self.g(1)", "decoradores"),
+        ("class A:\n    @property\n    def f(self):\n        x = 1\n        return self.a", "decoradores"),
+        ("class A:\n    @property\n    def f(self): return f'{self.a or 1}'", "decoradores"),
+        ("class A:\n    @property\n    def f(self): return True", "decoradores"),
+        ("permitir = lambda a, b: a and b", "lambda"),
+        ("class A:\n    f = lambda self: 1", "lambda"),
+        ("def f(g=lambda: 1): ...", "lambda"),
+        ("class A:\n    def __new__(cls): ...", "no se muta"),
+        ("class A:\n    def __setattr__(self, k, v): ...", "no se muta"),
+        ("class A:\n    def __getattribute__(self, k): ...", "no se muta"),
+        ("class A(Enum):\n    def __init__(self): self.x = 1", "Enum"),
+        ("class A(enum.StrEnum):\n    def __init__(self): self.x = 1", "Enum"),
+        ("class A(Protocol):\n    def f(self): return 1", "Protocol"),
+        ("import sys", "importa sys"),
     ],
 )
-def test_el_nucleo_no_esconde_codigo_a_las_herramientas(tmp_path: Path, escondido: str) -> None:
+def test_el_nucleo_no_esconde_codigo_a_las_herramientas(tmp_path: Path, escondido: str, motivo: str) -> None:
     _escribe(tmp_path, **{"core/trust/a.py": escondido})
-    assert nucleo.problems(tmp_path, "core/trust", 10, [])
+    assert any(motivo in p for p in nucleo.problems(tmp_path, "core/trust", 10, []))
 
 
 def test_lo_normal_no_se_confunde_con_esconder_codigo(tmp_path: Path) -> None:
-    bueno = "class A:\n    @property\n    def f(self): ...\n\nasync def g(): ...\n"
+    bueno = """
+class A:
+    @property
+    def f(self):
+        "Docstring."
+        return self.a.b
+
+    @property
+    def g(self):
+        return f"{self.a}|{self.b}"
+
+    @property
+    def h(self):
+        return self._h()
+
+    @classmethod
+    def c(cls):
+        return sorted([1], key=lambda x: -x)
+
+class P(Protocol):
+    def f(self): ...
+
+async def g(): ...
+"""
     _escribe(tmp_path, **{"core/trust/a.py": bueno})
-    assert nucleo.problems(tmp_path, "core/trust", 10, []) == []
+    assert nucleo.problems(tmp_path, "core/trust", 40, []) == []
 
 
 def test_coverage_no_excluye_nada() -> None:

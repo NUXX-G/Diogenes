@@ -9,6 +9,7 @@ biblioteca estándar, a sí mismo y las `dependencias` listadas, y `cobertura` %
 from __future__ import annotations
 
 import ast
+import re
 import subprocess
 import sys
 import tomllib
@@ -36,8 +37,9 @@ DYNAMIC = frozenset(
         "gc",
     }
 )
-# mutmut no muta las funciones decoradas: solo se admiten estos decoradores, que no llevan lógica detrás.
-DECORATORS = frozenset({"property", "classmethod", "staticmethod"})
+# mutmut no muta las funciones decoradas (salvo con uno de estos dos, solo) ni estos métodos especiales.
+DECORATORS: tuple[list[str], ...] = (["classmethod"], ["staticmethod"], [])
+UNMUTATED = frozenset({"__new__", "__setattr__", "__getattribute__", "__getattr__", "_generate_next_value_"})
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 TESTS = ("tests/seguridad", "tests/contrato", "tests/unidad/trust")
 
@@ -67,21 +69,53 @@ def imports(source: str) -> set[str]:
     return found
 
 
+def is_plain(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """Una propiedad sin lógica: solo devuelve un atributo, una llamada a un método propio sin argumentos o una f-string
+    de atributos. Lo que decide algo va en un método, donde mutmut lo ve."""
+    body = [n for n in node.body if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
+    if len(body) != 1 or not isinstance(body[0], ast.Return):
+        return False
+    value = body[0].value
+    if isinstance(value, ast.Call) and not value.args and not value.keywords:
+        value = value.func
+    pieces = (
+        [v.value for v in value.values if isinstance(v, ast.FormattedValue)]
+        if isinstance(value, ast.JoinedStr)
+        else [value]
+    )
+    return all(re.fullmatch(r"self(\.\w+)+", ast.unparse(piece)) for piece in pieces if piece is not None)
+
+
 def hidden(source: str) -> list[str]:
-    """Código que coverage o mutmut no miran: lo que excluyen por defecto, funciones dentro de otra cosa o decoradas."""
+    """Código que coverage o mutmut no miran: lo que excluyen por defecto, funciones dentro de otra cosa o decoradas,
+    lambdas sueltas y métodos especiales."""
     tree = ast.parse(source)
     found = [word for word in ("TYPE_CHECKING", "pragma") if word.casefold() in source.casefold()]
     classes = [n for n in tree.body if isinstance(n, ast.ClassDef)]
     bodies = [tree.body, *(c.body for c in classes)]
     direct = [n for body in bodies for n in body if isinstance(n, FUNCTIONS)]
+    inside = {id(x) for f in direct for statement in f.body for x in ast.walk(statement)}
     for node in ast.walk(tree):
-        if not isinstance(node, (*FUNCTIONS, ast.ClassDef)):
-            continue
-        if node not in direct and node not in classes:
+        if isinstance(node, ast.Lambda) and id(node) not in inside:
+            found.append("lambda fuera de una función")
+        if isinstance(node, ast.ClassDef) and node not in classes:
             found.append(f"{node.name} no está en el primer nivel")
+        if not isinstance(node, FUNCTIONS):
+            continue
         names = [ast.unparse(d) for d in node.decorator_list]
-        if isinstance(node, FUNCTIONS) and not set(names) <= DECORATORS:
+        if node not in direct:
+            found.append(f"{node.name} no está en el primer nivel")
+        if node.name in UNMUTATED:
+            found.append(f"{node.name} no se muta")
+        if names not in DECORATORS and not (names == ["property"] and is_plain(node)):
             found.append(f"{node.name} lleva decoradores: {names}")
+    for holder in classes:
+        bases = {ast.unparse(b).split(".")[-1].split("[")[0] for b in holder.bases}
+        methods = [n for n in holder.body if isinstance(n, FUNCTIONS)]
+        if "Protocol" in bases and any(ast.unparse(s) != "..." for m in methods for s in m.body):
+            found.append(f"{holder.name} es un Protocol con código")
+        if any(b.endswith(("Enum", "Flag")) for b in bases) and any(m.name == "__init__" for m in methods):
+            found.append(f"{holder.name} es un Enum con __init__")
     return found
 
 
