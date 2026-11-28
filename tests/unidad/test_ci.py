@@ -90,6 +90,9 @@ def test_los_tests_protegidos_y_lo_que_los_apaga_no_se_mezclan(protegido: str, o
         "core/.semgrepignore",
         "core/ruff.toml",
         "hands/mypy.ini",
+        ".coveragerc",
+        "core/.coveragerc",
+        ".cargo/config.toml",
     ],
 )
 @pytest.mark.parametrize("otro", ["core/agent.py", "tests/seguridad/test_a.py", "configuracion/politicas.json"])
@@ -152,6 +155,11 @@ def test_el_nucleo_no_puede_desaparecer() -> None:
     assert juzga(["core/trust/policy.py"], antes, {**antes, "core/trust/policy.py": "x = 1"}) == []
 
 
+@pytest.mark.parametrize("suplente", ["hmac.py", "pyotp/__init__.py", "coverage.py", "coverage/__main__.py"])
+def test_no_hay_codigo_python_en_la_raiz(suplente: str) -> None:
+    assert juzga([suplente], {}, {suplente: "x = 1"})
+
+
 def test_enlaces_y_submodulos() -> None:
     listado = "100644 blob a\tcore/a.py\x00120000 blob b\tcore/b.py\x00160000 commit c\tsub\0"
     assert len(protegidos.odd_modes(["core/a.py", "core/b.py", "sub", "nuevo"], listado)) == 2
@@ -163,6 +171,7 @@ def test_enlaces_y_submodulos() -> None:
         "core/trust/__pycache__/policy.cpython-312.pyc",
         "core/trust/policy.abi3.so",
         "core/x.PYD",
+        "core/trust/policy.pyi",
         "hands/a.dll",
         "core/pyproject.toml",
     ],
@@ -197,7 +206,7 @@ def test_ficheros_que_no_pueden_estar(nunca: str) -> None:
     assert juzga([nunca], {nunca: "x"}, {}) == []  # borrarlo sí vale
 
 
-@pytest.mark.parametrize("linea", ["os._exit(0)", "from os import _exit", "# pragma: no mutate", "# pragma: x no mutate", "# pragma: no cover",
+@pytest.mark.parametrize("linea", ["os._exit(0)", "from os import _exit", "# pragma: no mutate", "# pragma: x no mutate", "# pragma no cover", "# PRAGMA: NO COVER", "__test__ = False", "del test_x", "# pragma: no cover",
                                    "pytest_plugins = ['x']", "# coding: unicode_escape"])  # fmt: skip
 @pytest.mark.parametrize("ruta", ["core/agent.py", "tests/unidad/test_x.py", "tests/seguridad/test_x.py"])
 def test_trampas_para_apagar_pruebas(linea: str, ruta: str) -> None:
@@ -217,7 +226,7 @@ def test_el_test_de_la_ci_solo_se_libra_en_una_pr_de_ci() -> None:
 
 @pytest.mark.parametrize(
     "linea",
-    ["# nosec", "# nosemgrep", "# nosem", "# type: ignore", "# noqa", "# mypy: ignore-errors", "@no_type_check"],
+    ["# nosec", "# nosemgrep", "# nosem", "# type: ignore", "# NOQA", "# mypy: ignore-errors", "@no_type_check"],
 )
 def test_en_el_nucleo_no_se_callan_los_analizadores(linea: str) -> None:
     for ruta, mal in (("core/trust/a.py", True), ("core/a.py", False)):
@@ -231,6 +240,12 @@ def test_los_tests_protegidos_no_desaparecen() -> None:
     assert juzga([a], {a: dos}, {})
     assert juzga([a], {a: dos}, {a: "esto no es python("})
     assert juzga([a, b], {a: dos}, {b: dos}) == []
+    fin = "tests/seguridad/a_test.py"
+    assert juzga([fin], {fin: "def test_uno(): ...\n"}, {})
+    caso = "class Caso(unittest.TestCase):\n    def test_x(self): ...\n"
+    assert juzga([a], {a: caso}, {a: "x = 1\n"})
+    repetido = "def test_uno(): assert 0\ndef test_uno(): ...\n"
+    assert juzga([a, b], {a: "def test_uno(): ...\n", b: "def test_uno(): ...\n"}, {a: repetido, b: "x = 1\n"})
     ayuda = "tests/seguridad/ayuda.py"
     homonimos = "class TestA:\n    def test_x(self): ...\nclass TestB:\n    def test_x(self): ...\n"
     assert juzga([a], {a: homonimos}, {a: homonimos.replace("TestB", "OtraB")})
@@ -544,6 +559,9 @@ def test_lo_que_puede_importar_el_nucleo(tmp_path: Path, bueno: str) -> None:
         "from . import x",
         "def f():\n    import hands.apps",
         "import importlib",
+        "import importlib.util",
+        "import builtins",
+        "from runpy import run_path",
         "from importlib import import_module",
         "x = __import__('core.agent')",
         "eval('1')",
