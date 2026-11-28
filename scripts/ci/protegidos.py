@@ -39,7 +39,9 @@ NEVER = re.compile(
     r"^(mutants/|\.hypothesis/|uv\.toml$)|(^|/)conftest\.py$|^tests/(seguridad|contrato|fuzz)/.*\.(ini|toml|cfg)$"
 )
 # Formas de terminar o apagar las pruebas desde el propio código: ningún fichero puede ganar ninguna.
-TRIPWIRES = re.compile(r"os\s*\._exit|\b_exit\b|pragma:\s*no\s*(?:mutate|cover)|pytest_plugins|coding[:=]\s*(?!utf-?8)")
+TRIPWIRES = re.compile(
+    r"os\s*\._exit|\b_exit\b|pragma:\s*no\s*(?:mutate|cover)|pytest_plugins|^[ \t\f]*#.*?coding[:=]\s*(?!utf-?8)", re.M
+)
 # Y en el núcleo tampoco supresiones de los analizadores.
 CORE_TRIPWIRES = re.compile(r"nosec|nosemgrep|type:\s*ignore|noqa")
 FORBIDDEN_NAMES = re.compile(r"^\s*(?:name\s*:\s*)?[\"']?guardia[\"']?\s*(?::|$)", re.IGNORECASE | re.MULTILINE)

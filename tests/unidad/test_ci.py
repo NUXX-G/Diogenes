@@ -172,6 +172,11 @@ def test_trampas_para_apagar_pruebas(linea: str, ruta: str) -> None:
     assert juzga([ruta], {ruta: f"{linea}\n"}, {ruta: f"{linea}\ny = 2\n"}) == []
 
 
+def test_leer_con_una_codificacion_no_es_una_trampa() -> None:
+    assert juzga(["core/a.py"], {}, {"core/a.py": "open('x', encoding='latin-1')
+"}) == []
+
+
 @pytest.mark.parametrize("linea", ["# nosec", "# nosemgrep", "# type: ignore", "# noqa"])
 def test_en_el_nucleo_no_se_callan_los_analizadores(linea: str) -> None:
     for ruta, mal in (("core/trust/a.py", True), ("core/a.py", False)):
