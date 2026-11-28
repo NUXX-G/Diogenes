@@ -17,7 +17,28 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 # Biblioteca estándar, pero sirve para cargar cualquier cosa sin que se vea en un import.
-DYNAMIC = ("importlib", "builtins", "runpy", "pkgutil", "zipimport", "imp", "ctypes", "marshal", "pickle")
+DYNAMIC = frozenset(
+    {
+        "importlib",
+        "builtins",
+        "runpy",
+        "pkgutil",
+        "zipimport",
+        "imp",
+        "ctypes",
+        "marshal",
+        "pickle",
+        "sys",
+        "code",
+        "codeop",
+        "pydoc",
+        "inspect",
+        "gc",
+    }
+)
+# mutmut no muta las funciones decoradas: solo se admiten estos decoradores, que no llevan lógica detrás.
+DECORATORS = frozenset({"property", "classmethod", "staticmethod"})
+FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 TESTS = ("tests/seguridad", "tests/contrato", "tests/unidad/trust")
 
 
@@ -46,17 +67,37 @@ def imports(source: str) -> set[str]:
     return found
 
 
+def hidden(source: str) -> list[str]:
+    """Código que coverage o mutmut no miran: lo que excluyen por defecto, funciones dentro de otra cosa o decoradas."""
+    tree = ast.parse(source)
+    found = [word for word in ("TYPE_CHECKING", "pragma") if word.casefold() in source.casefold()]
+    classes = [n for n in tree.body if isinstance(n, ast.ClassDef)]
+    bodies = [tree.body, *(c.body for c in classes)]
+    direct = [n for body in bodies for n in body if isinstance(n, FUNCTIONS)]
+    for node in ast.walk(tree):
+        if not isinstance(node, (*FUNCTIONS, ast.ClassDef)):
+            continue
+        if node not in direct and node not in classes:
+            found.append(f"{node.name} no está en el primer nivel")
+        names = [ast.unparse(d) for d in node.decorator_list]
+        if isinstance(node, FUNCTIONS) and not set(names) <= DECORATORS:
+            found.append(f"{node.name} lleva decoradores: {names}")
+    return found
+
+
 def problems(root: Path, core: str, max_lines: int, allowed: list[str]) -> list[str]:
     files = sorted((root / core).rglob("*.py"))
     total = sum(len(f.read_text(encoding="utf-8").splitlines()) for f in files)
     found = [f"{core} tiene {total} líneas; el máximo es {max_lines}"] if total > max_lines else []
     package = core.replace("/", ".")
     for file in files:
+        where = file.relative_to(root).as_posix()
+        found += [f"{where}: {what}" for what in hidden(file.read_text(encoding="utf-8"))]
         for module in sorted(imports(file.read_text(encoding="utf-8"))):
             own = module == package or module.startswith(f"{package}.")
             standard = module.split(".")[0] in sys.stdlib_module_names and module.split(".")[0] not in DYNAMIC
             if not own and not standard and module.split(".")[0] not in allowed:
-                found.append(f"{file.relative_to(root).as_posix()} importa {module}")
+                found.append(f"{where} importa {module}")
     return found
 
 

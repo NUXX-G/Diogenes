@@ -58,6 +58,11 @@ pytest_add_cli_args_test_selection = ["tests/seguridad/", "tests/contrato/", "te
 use_git_change_detection = false
 timeout_constant = 5.0
 
+[tool.coverage.report]
+# Nada queda fuera de la cuenta: ni pragmas ni `if TYPE_CHECKING`, que coverage excluye por defecto.
+exclude_lines = []
+partial_branches = []
+
 [tool.diogenes.mutacion]
 # Qué ficheros son el núcleo y qué tanto por ciento de sus mutantes tienen que matar los tests. La guardia falla si `minimo`
 # baja o si algo sale de `nucleo`.

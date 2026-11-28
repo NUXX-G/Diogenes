@@ -183,6 +183,7 @@ def test_un_modulo_que_usan_los_tests_protegidos_no_desaparece(repo: Path) -> No
         "core/trust/__pycache__/policy.cpython-312.pyc",
         "core/trust/policy.abi3.so",
         "core/x.PYD",
+        "plugin.egg-info/entry_points.txt",
         "pyotp.pyw",
         "core/trust/x.pyw",
         "core/trust/policy.pyi",
@@ -586,6 +587,38 @@ def test_lo_que_puede_importar_el_nucleo(tmp_path: Path, bueno: str) -> None:
 def test_lo_que_no_puede_importar_el_nucleo(tmp_path: Path, malo: str) -> None:
     _escribe(tmp_path, **{"core/trust/sub/a.py": malo})
     assert len(nucleo.problems(tmp_path, "core/trust", 10, ["pyotp"])) == 1
+
+
+@pytest.mark.parametrize(
+    "escondido",
+    [
+        "TYPE_CHECKING = True\nif TYPE_CHECKING:\n    def f(): return 1",
+        "from typing import TYPE_CHECKING",
+        "def f(a,  # pragma\n  nocover=1): ...",
+        "if True:\n    def f(): return 1",
+        "def f():\n    def g(): return 1\n    return g",
+        "class A:\n    class B:\n        def f(self): ...",
+        "@decorador\ndef f(): ...",
+        "class A:\n    @functools.cache\n    def f(self): ...",
+        "import sys",
+    ],
+)
+def test_el_nucleo_no_esconde_codigo_a_las_herramientas(tmp_path: Path, escondido: str) -> None:
+    _escribe(tmp_path, **{"core/trust/a.py": escondido})
+    assert nucleo.problems(tmp_path, "core/trust", 10, [])
+
+
+def test_lo_normal_no_se_confunde_con_esconder_codigo(tmp_path: Path) -> None:
+    bueno = "class A:\n    @property\n    def f(self): ...\n\nasync def g(): ...\n"
+    _escribe(tmp_path, **{"core/trust/a.py": bueno})
+    assert nucleo.problems(tmp_path, "core/trust", 10, []) == []
+
+
+def test_coverage_no_excluye_nada() -> None:
+    import tomllib
+
+    tool = tomllib.loads((RAIZ / "pyproject.toml").read_text(encoding="utf-8"))["tool"]
+    assert tool["coverage"] == {"report": {"exclude_lines": [], "partial_branches": []}}
 
 
 def test_el_nucleo_tiene_un_tamano_maximo(tmp_path: Path) -> None:
