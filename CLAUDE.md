@@ -269,11 +269,12 @@ diogenes/
 Ninguno de los dos sabemos lo suficiente para revisar PR, así que la revisión la hace un sistema de agentes (`.claude/agents/`) y la CI. **Aviso: esta revisión es automática y no sustituye a un experto humano en seguridad.** Reduce errores; no demuestra que no los haya.
 
 - **Autor**: el único que escribe código. No toca `tests/seguridad/` ni `tests/contrato/`; sus tests van en `tests/unidad/`.
-- **Escritor de tests**: otro agente, sin ver la implementación, escribe antes los tests de seguridad y de contrato a partir de la especificación. Van en su propia PR (`scripts/ci/protegidos.py` falla si una PR los mezcla con otra cosa). Hasta que existe el módulo se saltan con `importorskip`; con el módulo presente, nada se salta.
+- **Escritor de tests**: otro agente, sin ver la implementación, escribe antes los tests de seguridad y de contrato a partir de la especificación. Van en su propia PR (la guardia falla si una PR los mezcla con otra cosa). Hasta que existe el módulo se saltan con `importorskip`; con el módulo presente, nada se salta (`scripts/ci/ejecutados.py`, con su propia configuración de pytest). Sus dobles van en esos mismos directorios.
 - **Revisores** (seguridad, lógica, tests, idiomas), **atacante** y **verificador**: contexto limpio y solo lectura. Lo que encuentra el atacante se convierte en test.
 - Una PR se fusiona (`gh pr merge --squash --delete-branch -R NUXX-G/Diogenes`) solo con las cuatro condiciones: CI en verde, todos los revisores aprueban, el atacante no deja nada abierto y un revisor nuevo confirma que lo encontrado está arreglado. Nunca en rojo.
-- **CI** (`.github/workflows/ci.yml`): ruff y pytest en Windows, Ubuntu y macOS con Python 3.12 y 3.14; mypy, bandit, semgrep, pip-audit y traducciones; mutmut en `core/trust` (`minimo` solo sube); fuzzing con Hypothesis; cargo clippy/test/audit y Gradle cuando existan. `main` está protegida: solo entra por PR con el trabajo `ci` en verde, también para administradores.
-- **Límite conocido**: en una PR, GitHub usa el `ci.yml` de la propia PR. Un cambio en `.github/`, `scripts/ci/`, `[tool.*]` de `pyproject.toml` o `configuracion/politicas.json` lo mira siempre el revisor de seguridad con lupa. `protegidos.py` sí se lee de la rama base.
+- **CI** (`.github/workflows/ci.yml`): ruff y pytest en Windows, Ubuntu y macOS con Python 3.12 y 3.14; mypy, bandit, semgrep, pip-audit y traducciones; mutmut en el núcleo; fuzzing con Hypothesis; cargo clippy/test/audit y Gradle cuando existan. `main` está protegida: solo entra por PR con el trabajo `ci` en verde, también para administradores.
+- **Guardia** (`.github/workflows/guardia.yml` + `scripts/ci/protegidos.py`): corre con `pull_request_target`, o sea, con el workflow y el guion de `main`, y solo lee la PR como datos. Una PR es de tests protegidos, de CI o de implementación, nunca una mezcla; y ninguna puede bajar `minimo`, sacar algo del núcleo, añadir excepciones a bandit ni borrar un workflow o un test protegido, ni meter `conftest.py`, `os._exit` o dependencias de fuera de PyPI. `main` exige `ci` y `guardia`. Cada veredicto cita el SHA revisado y se fusiona con `--match-head-commit <sha>`.
+- **Límites conocidos**: el trabajo `ci` sale del `ci.yml` de la propia PR, y GitHub no distingue un `guardia` verdadero de otro que publique esa misma PR (haría falta una GitHub App propia, que solo puede crear el dueño). El código de una PR también puede falsear su propio informe de tests. Por eso la CI solo cambia en PR propias, que el revisor de seguridad y el atacante miran línea a línea.
 - **Ojo con `gh`**: este clon tiene dos remotos y `gh` elige por defecto el de clase. Siempre `-R NUXX-G/Diogenes` y `git push personal`. Nada se sube a `clase`. El repo personal es público: ni datos personales ni nombres de equipos en commits, tests o PR.
 
 ## Hoja de ruta
@@ -284,30 +285,64 @@ El plan vigente es el del 28 de noviembre de 2026 (sustituye a los anteriores). 
 
 | N.º | Bloque | Estado |
 |---|---|---|
-| 1 | `feat/revision-y-ci`: agentes, CI en tres SO, `main` protegida, tests protegidos, análisis, traducciones | En curso |
-| 2 | `feat/confianza`: seguridad de un solo nodo, multiusuario, segundo factor, recuperación, deshacer, auditoría, privacidad, ataques | Borrador del autor |
+| 1 | `feat/revision-y-ci`: agentes, CI en tres SO, guardia, `main` protegida, análisis, traducciones | En curso |
+| 2 | `feat/confianza`: núcleo pequeño y auditable, multiusuario, passkeys y TOTP, recuperación, deshacer, auditoría firmada, privacidad, ataques | Borrador del autor |
 | 3 | `feat/i18n`: todo lo existente en español e inglés, `README.en.md` | Pendiente |
-| 4 | `feat/proveedores-llm`: catálogo, enrutador, agentes CLI (Claude Code, Codex, OpenCode), modo juego | Pendiente |
-| 5 | `feat/correo`: Gmail OAuth, IMAP/SMTP, Calendar, contactos | Pendiente |
-| 6 | `feat/sistema`: control casi completo del PC en tres SO | Pendiente |
-| 7 | `feat/home-assistant`: dispositivos reales; `casa-sim` solo como doble | Pendiente |
-| 8 | `feat/voz`: push-to-talk, palabra de activación, STT, TTS, en los dos idiomas | Pendiente |
-| 9 | `feat/instalador`: un comando por SO, asistente y migraciones | Pendiente |
-| — | **Hito v0.1**: del 1 al 9 en el PC. Se para y se usa una semana | Pendiente |
-| 10 | `feat/rutinas` | Pendiente |
-| 11 | `feat/documentos` | Pendiente |
-| 12 | `feat/nodos` (demonio en Rust; referencia: OpenClaw, sin su seguridad, con `THIRD_PARTY_NOTICES.md`) | Pendiente |
-| 13 | `feat/telegram` | Pendiente |
-| 14 | `feat/app-android` | Pendiente |
+| 4 | `feat/proveedores-llm`: catálogo, enrutador por hardware, agentes CLI (Claude Code, Codex, OpenCode), modo juego | Pendiente |
+| 5 | `feat/web`: PWA con chat, aprobaciones con passkey y avisos Web Push | Pendiente |
+| 6 | `feat/correo`: Gmail OAuth, IMAP/SMTP, Calendar, contactos | Pendiente |
+| 7 | `feat/sistema`: control casi completo del PC en Windows y Linux (X11 y Wayland) | Pendiente |
+| 8 | `feat/home-assistant`: dispositivos reales; `casa-sim` solo como doble | Pendiente |
+| 9 | `feat/voz`: push-to-talk, palabra de activación, STT y TTS en los dos idiomas | Pendiente |
+| 10 | `feat/escritorio`: app de escritorio, instaladores sin firma de pago (GitHub Releases, SHA-256 y minisign, guía de primera apertura con capturas en los dos README) y migraciones | Pendiente |
+| — | **Hito v0.1**: del 1 al 10. Se para, se avisa y se usa una semana | Pendiente |
+| 11 | `feat/rutinas` | Pendiente |
+| 12 | `feat/documentos` | Pendiente |
+| 13 | `feat/nodos`: demonio en Rust, cerebro en el servidor, actualizaciones firmadas | Pendiente |
+| 14 | `feat/telegram` | Pendiente |
 | 15 | `perf/dieta-prompt` (sistema ≤ 700 tokens, herramientas ≤ 900, 200 órdenes por idioma) | Pendiente |
-| 16 | `feat/vision` | Pendiente |
-| 17 | `feat/copias` | Pendiente |
-| 18 | `feat/panel` | Pendiente |
-| 19 | `feat/avisos` | Pendiente |
+| 16 | `feat/vision` y `watch_for` | Pendiente |
+| 17 | `feat/copias` y cifrado en reposo | Pendiente |
+| 18 | `feat/panel` completo en la web | Pendiente |
+| 19 | `feat/avisos` y no molestar | Pendiente |
 | 20 | `feat/personalidad-memoria` | Pendiente |
 | 21 | `feat/overlay` (Capri solo como referencia de diseño) | Pendiente |
 | 22 | `feat/husk-plugins` | Pendiente |
-| 23 | `docs/licencia` (propuesta; la elegimos nosotros) | Pendiente |
+| 23 | `feat/app-android`: solo para controlar el móvil con accesibilidad | Pendiente |
+| 24 | `feat/atajos-iphone`: Atajos de Apple contra el cerebro, nivel limitado. Controlar un iPhone no se puede | Pendiente |
+| 25 | `feat/macos`: Accessibility, CGEvent, Vision, Keychain y app de escritorio | Pendiente |
+| — | `docs/licencia` y `SECURITY.md` (propuesta; la licencia la elegimos nosotros), antes de la v0.1 | Pendiente |
+
+### Arquitectura objetivo: cerebro en un servidor, web y escritorio
+
+- **Cerebro** (core, modelos, memoria, correo, documentos, núcleo de seguridad): en cualquier nodo; por defecto, el servidor Linux de casa. Escucha solo en `127.0.0.1` y en la interfaz de Tailscale.
+- **PWA**: la interfaz principal, servida por el cerebro, sin nada de terceros. Passkeys, sesiones cortas con cookies `Secure; HttpOnly; SameSite=Strict`, CSRF, CSP estricta, límites de ritmo y registro de cada inicio de sesión.
+- **Segundo factor**: passkey (WebAuthn con verificación del usuario) cuyo reto incluye el hash de la acción exacta; respaldo, TOTP. El Keystore de Android, solo como extra.
+- **App de escritorio** (Windows y Linux): demonio en Rust y manos en Python; con el cerebro caído, sigue con atajos, recetas y un modelo pequeño si cabe.
+- **Móvil**: PWA en Android e iPhone; la app nativa de Android, solo para controlar el móvil.
+- **macOS**, en el último bloque: se compila y se prueba en GitHub Actions, pero la prueba real necesita un Mac, y firmar y notarizar, una cuenta de desarrollador de Apple (sin ella, se autoriza a mano la primera vez).
+
+### Núcleo de seguridad pequeño
+
+Todo lo que decide si algo se ejecuta va en un único módulo aislado (`core/trust`): políticas, procedencia, tokens, segundo factor, firmas y auditoría. Menos de 2000 líneas, sin más dependencias que las criptográficas, 100 % de ramas cubiertas, mutación y fuzzing obligatorios, documentado en los dos idiomas con un recorrido. Nada se ejecuta sin pasar por él, y un test lo comprueba. Se diseña para poder pasarse a Rust.
+
+## Referencias
+
+Solo repos oficiales, clonados fuera del repo y solo para leer: no se ejecuta nada suyo. Licencia permisiva: se puede adaptar, y lo traducido va a `THIRD_PARTY_NOTICES.md`. Sin licencia, no comercial o copyleft incompatible: solo ideas. Nunca se adopta su modelo de seguridad tal cual.
+
+| Proyecto | Repo oficial | Licencia | Qué tomamos | Bloque | Estado |
+|---|---|---|---|---|---|
+| OpenClaw | github.com/openclaw/openclaw | MIT | Canales, habilidades, emparejamiento, sesiones; sus ataques publicados, a tests | 2, 13, 14, 22 | Leído; ataques recogidos |
+| NanoClaw (NanoCo) | por comprobar | por comprobar | Núcleo mínimo, contenedor por agente, pasarela de credenciales | 2, 4, 17 | Pendiente |
+| IronClaw (NEAR AI) | por comprobar | por comprobar | Sandbox WASM con permisos, credenciales que la herramienta no ve | 2, 22 | Pendiente |
+| ZeroClaw | por comprobar | por comprobar | Sandbox del SO, recibos firmados para la auditoría | 2, 7, 13 | Pendiente |
+| Hermes Agent (Nous Research) | por comprobar | por comprobar | Versiones y mejora de recetas | 2, 15 | Pendiente |
+| Moltis | por comprobar | por comprobar | Passkeys, sandbox elegible, binario único | 5, 9, 13 | Pendiente |
+| OpenFang | por comprobar | por comprobar | Rutinas y permisos por capacidad | 11, 18 | Pendiente |
+| nanobot (HKUDS) | por comprobar | por comprobar | Proveedores locales | 4 | Pendiente |
+| PicoClaw (Sipeed) | por comprobar | por comprobar | Huella mínima (Raspberry Pi) | 13 | Pendiente |
+| Agent Zero | por comprobar | por comprobar | Espacio aislado para agentes CLI | 4 | Pendiente |
+| CaMeL (Google DeepMind) | artículo | — | Separación planificador / lector | 2 | Pendiente |
 
 ## Personaje (opcional, bloques 20 y 21)
 

@@ -1,4 +1,4 @@
-"""Control de traducciones: todo lo visible existe en español y en inglés.
+"""Control de traducciones: lo que pasa por los catálogos existe en español y en inglés.
 
 Comprueba los catálogos (`core/i18n/es.json` y `en.json`), los recursos de la app Android y la pareja de documentos.
 Falla si falta una cadena, sobra, está vacía, tiene otros huecos, o si el código usa una clave que no existe.
@@ -55,7 +55,9 @@ def compare(es: dict[str, Any], en: dict[str, Any]) -> list[str]:
         if any(not v.strip() for v in (*a.values(), *b.values())):
             problems.append(f"{key}: vacía")
         try:
-            if holes(a["other"]) != holes(b["other"]):
+            if a.keys() != b.keys():
+                problems.append(f"{key}: plural en un idioma y cadena en el otro")
+            elif any(holes(a[form]) != holes(b[form]) for form in a):
                 problems.append(f"{key}: los huecos no son los mismos")
         except ValueError as exc:
             problems.append(f"{key}: huecos mal escritos ({exc})")
@@ -92,7 +94,7 @@ def check(root: Path) -> list[str]:
     android = {lang: root / p for lang, p in ANDROID.items()}
     if any(p.exists() for p in android.values()):
         names = {
-            lang: set(re.findall(r'<(?:string|plurals)\s+name="([^"]+)"', p.read_text(encoding="utf-8")))
+            lang: set(re.findall(r'<(?:string|plurals)\s[^>]*?name="([^"]+)"', p.read_text(encoding="utf-8")))
             if p.exists()
             else set()
             for lang, p in android.items()

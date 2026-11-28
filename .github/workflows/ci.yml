@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   UV_PYTHON_PREFERENCE: only-managed
@@ -19,26 +19,6 @@ env:
   FORCE_COLOR: "0"
 
 jobs:
-  # Los tests protegidos solo cambian en PR propias del escritor de tests. El guion se lee de la rama base, no de la PR:
-  # así una PR no puede aflojar la comprobación que la juzga.
-  protegidos:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Tests protegidos y cadenas
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          set -euo pipefail
-          git cat-file -e "$BASE:scripts/ci/protegidos.py" 2>/dev/null \
-            && git show "$BASE:scripts/ci/protegidos.py" > "$RUNNER_TEMP/protegidos.py" \
-            || cp scripts/ci/protegidos.py "$RUNNER_TEMP/protegidos.py"
-          python3 -I "$RUNNER_TEMP/protegidos.py" "$BASE" HEAD
-
   python:
     strategy:
       fail-fast: false
@@ -60,6 +40,8 @@ jobs:
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync ruff format --check .
       - run: uv run --no-sync pytest -q -rs
+      - name: Los tests protegidos se ejecutan todos
+        run: uv run --no-sync python scripts/ci/ejecutados.py
 
   analisis:
     runs-on: ubuntu-latest
@@ -119,11 +101,11 @@ jobs:
         env:
           HYPOTHESIS_PROFILE: ci
         run: |
-          set -e
-          if compgen -G "tests/**/fuzz_*.py" > /dev/null || compgen -G "tests/fuzz/test_*.py" > /dev/null; then
+          set -euo pipefail
+          if [ -n "$(find tests/fuzz -name 'test_*.py' 2>/dev/null)" ]; then
             uv run --no-sync pytest -q tests/fuzz
           else
-            echo "Aún no hay nada que fuzzear (llega con feat/confianza)."
+            echo "Aún no hay pruebas de fuzzing (llegan con feat/confianza)."
           fi
 
   rust:
@@ -159,7 +141,7 @@ jobs:
   # La única comprobación obligatoria de main: junta todas. Un trabajo saltado o cancelado también es un fallo.
   ci:
     if: ${{ always() }}
-    needs: [protegidos, python, analisis, mutacion, fuzzing, rust, android]
+    needs: [python, analisis, mutacion, fuzzing, rust, android]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

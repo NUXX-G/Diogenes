@@ -9,6 +9,7 @@ probar ninguno. `minimo` es el tanto por ciento de mutantes que hay que matar y 
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -20,11 +21,9 @@ STATS = ROOT / "mutants" / "mutmut-cicd-stats.json"
 
 
 def score(stats: dict[str, Any]) -> tuple[int, int]:
-    """(muertos, total). Lo que ningún test ejecuta o es sospechoso cuenta como superviviente; un mutante que cuelga los
-    tests (timeout) o los tumba (segfault) está detectado."""
-    dead = sum(int(stats.get(k, 0)) for k in ("killed", "timeout", "segfault"))
-    alive = sum(int(stats.get(k, 0)) for k in ("survived", "no_tests", "suspicious", "skipped"))
-    return dead, dead + alive
+    """(muertos, total). Solo cuentan como muertos los que algún test detecta (también si se cuelga o revienta); todo lo
+    demás, incluido lo que mutmut no llegó a probar, cuenta en el total como superviviente."""
+    return sum(int(stats.get(k, 0)) for k in ("killed", "timeout", "segfault")), int(stats.get("total", 0))
 
 
 def verdict(dead: int, total: int, minimum: float) -> str | None:
@@ -33,7 +32,7 @@ def verdict(dead: int, total: int, minimum: float) -> str | None:
         return "mutmut no ha probado ningún mutante"
     percent = 100 * dead / total
     if percent < minimum:
-        return f"mueren {dead} de {total} mutantes ({percent:.1f} %); el mínimo es {minimum} %"
+        return f"mueren {dead} de {total} mutantes ({percent:.2f} %); el mínimo es {minimum} %"
     return None
 
 
@@ -42,11 +41,14 @@ def main() -> int:
     if not any((ROOT / p).exists() for p in config["nucleo"]):
         print("Aún no hay núcleo de confianza (llega con feat/confianza).")
         return 0
+    shutil.rmtree(ROOT / "mutants", ignore_errors=True)  # nada de resultados de otra ejecución
     run = subprocess.run(["mutmut", "run"], cwd=ROOT, check=False)
     subprocess.run(["mutmut", "export-cicd-stats"], cwd=ROOT, check=True)
     dead, total = score(json.loads(STATS.read_text(encoding="utf-8")))
     print(f"mutmut (código {run.returncode}): {dead}/{total} mutantes muertos")
     problem = verdict(dead, total, float(config["minimo"]))
+    if run.returncode != 0:
+        problem = f"mutmut no ha terminado bien (código {run.returncode})"
     if problem:
         print(problem)
         subprocess.run(["mutmut", "results"], cwd=ROOT, check=False)

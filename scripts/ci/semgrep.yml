@@ -8,6 +8,7 @@ rules:
           - pattern: subprocess.$F(..., shell=True, ...)
           - pattern: os.system(...)
           - pattern: os.popen(...)
+          - pattern: asyncio.create_subprocess_shell(...)
 
   - id: diogenes-sin-eval
     languages: [python]

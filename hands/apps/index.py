@@ -68,7 +68,9 @@ def _resolver_colisiones(entries: Iterable[AppEntry]) -> dict[str, AppEntry]:
         log.warning("colisión de id '%s' entre %s: se usan ids largos", app_id, [e.name for e in grupo])
         for entry in grupo:
             key = f"{entry.launch_kind}|{entry.target}|{entry.name}"
-            largo = hashlib.sha1(key.encode(), usedforsecurity=False).hexdigest()[:16]  # nosemgrep
+            largo = hashlib.sha1(key.encode(), usedforsecurity=False).hexdigest()[
+                :16
+            ]  # nosemgrep: python.lang.security.insecure-hash-algorithms.insecure-hash-algorithm-sha1
             by_id[f"{entry.source}:{largo}"] = replace(entry, id=f"{entry.source}:{largo}")
     return by_id
 
