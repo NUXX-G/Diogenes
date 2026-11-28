@@ -264,33 +264,52 @@ diogenes/
 └── investigacion/ modelos/ integraciones/ seguridad/ demo/   # docs del proyecto de clase
 ```
 
+## Revisión sin humanos
+
+Ninguno de los dos sabemos lo suficiente para revisar PR, así que la revisión la hace un sistema de agentes (`.claude/agents/`) y la CI. **Aviso: esta revisión es automática y no sustituye a un experto humano en seguridad.** Reduce errores; no demuestra que no los haya.
+
+- **Autor**: el único que escribe código. No toca `tests/seguridad/` ni `tests/contrato/`; sus tests van en `tests/unidad/`.
+- **Escritor de tests**: otro agente, sin ver la implementación, escribe antes los tests de seguridad y de contrato a partir de la especificación. Van en su propia PR (`scripts/ci/protegidos.py` falla si una PR los mezcla con otra cosa). Hasta que existe el módulo se saltan con `importorskip`; con el módulo presente, nada se salta.
+- **Revisores** (seguridad, lógica, tests, idiomas), **atacante** y **verificador**: contexto limpio y solo lectura. Lo que encuentra el atacante se convierte en test.
+- Una PR se fusiona (`gh pr merge --squash --delete-branch -R NUXX-G/Diogenes`) solo con las cuatro condiciones: CI en verde, todos los revisores aprueban, el atacante no deja nada abierto y un revisor nuevo confirma que lo encontrado está arreglado. Nunca en rojo.
+- **CI** (`.github/workflows/ci.yml`): ruff y pytest en Windows, Ubuntu y macOS con Python 3.12 y 3.14; mypy, bandit, semgrep, pip-audit y traducciones; mutmut en `core/trust` (`minimo` solo sube); fuzzing con Hypothesis; cargo clippy/test/audit y Gradle cuando existan. `main` está protegida: solo entra por PR con el trabajo `ci` en verde, también para administradores.
+- **Límite conocido**: en una PR, GitHub usa el `ci.yml` de la propia PR. Un cambio en `.github/`, `scripts/ci/`, `[tool.*]` de `pyproject.toml` o `configuracion/politicas.json` lo mira siempre el revisor de seguridad con lupa. `protegidos.py` sí se lee de la rama base.
+- **Ojo con `gh`**: este clon tiene dos remotos y `gh` elige por defecto el de clase. Siempre `-R NUXX-G/Diogenes` y `git push personal`. Nada se sube a `clase`. El repo personal es público: ni datos personales ni nombres de equipos en commits, tests o PR.
+
 ## Hoja de ruta
 
-Este repo es el modo personal. La entrega de clase (11 de diciembre) se prepara en su propio repo y tiene prioridad: el trabajo de aquí avanza en paralelo, sin bloquearla.
+El plan vigente es el del 28 de noviembre de 2026 (sustituye a los anteriores). Diogenes controla por voz y por texto cada dispositivo (PC, móvil, servidor y VPS), en Windows, Linux (X11 y Wayland), macOS y Android, en español y en inglés, para varios usuarios. La entrega de clase (11 de diciembre) vive en su repo y tiene prioridad. **Lo de clase se porta aquí adaptado, nunca al revés.**
 
-**Hasta el 11 de diciembre**, el modo personal se lleva como mucho un 15 % del tiempo (una tarde a la semana) y solo en lo que sirve también a la clase: la medición de la fase 5 alimenta la guía de parámetros (Fase 3 de clase). Al repo de clase le faltan, en este orden: lo pendiente de su Fase 0, Fase 3 (parámetros), Fase 4 (n8n + Telegram), Fase 5 (`tools-mcp`) y Fase 6 (riesgos, inyección, grabación, release). El resto de fases empieza después de la demo. Plan completo y razonado en el informe 3 de `informes/` (2026-11-12); quién hace cada fase: **N** Nelson, **Y** Yeray, **N+Y** ambos.
+**Hecho antes de este plan** (PR #1 a #9): `hands-mcp` con apps, web, navegador por CDP, cierres y multimedia; router, planificador, puerta de intención, honestidad, pánico; recetas y alias; banco de medición; 6 hilos y precarga. Las cifras, en Rendimiento en CPU y en `modelos/latencia.md`.
 
-1. **[Hecha] Esqueleto**: `hands-mcp` con `apps.search` y `apps.launch` (índice del menú Inicio + Steam + Epic) y un CLI de texto en `core` que llama al LLM con esas herramientas. Hito: «abre Spotify» y «abre Brawlhalla» funcionan escritos.
-2. **[Hecha] Web**: `web.open` y `web.site_search` con OpenSearch y plantillas aprendidas. Hito: «búscame en YouTube cómo hacer mochis».
-3. **[Hecha] Navegador**: `browser.*` con Playwright por CDP (escalón 4), genérico y sin código por web. Hito: «dame el vídeo más visto del canal Hrom» y «búscame en Wikipedia Diógenes de Sinope». *Adelantada desde la fase 6*: peticiones como «dame el vídeo más visto del canal X» necesitan varios pasos dentro de una web (abrir canal, pestaña de vídeos, ordenar, abrir el primero) y hoy solo se sabe buscar. También cubre el hueco de `web.site_search` cuando no hay plantilla ni OpenSearch.
-4. **[Hecha] Recetas y latencia**: recetas en SQLite (automáticas y enseñadas con `/aprender`), reproducción verificada paso a paso, degradación, alias aprendidos al elegir, comandos `/recetas` y `/alias`, `apps.open`, respuesta por plantilla, elección en código, historial recortado a saltos y búsqueda forzada según la orden. Hito: en el banco simulado, las cinco órdenes típicas bajan de 32 llamadas al modelo a 4 en dos pasadas (564 s → 166 s) y la segunda pasada no llama al modelo; con el modelo real, la primera pasada baja de 16 llamadas y 237 s a 4 y 59 s; «dame el vídeo más visto del canal X», enseñada una vez, funciona con otro canal sin el planificador. Segunda ronda: emparejamiento flexible al reproducir (Lofi Girl con la receta enseñada con Hrom, en el banco), aviso del paso que falla y continuación desde la página, disparadores con palabras opcionales y sin duplicados, `apps.abiertas`, páginas recortadas, uso con decaimiento, ascenso a atajo y `/frecuentes`. Lofi Girl confirmado en el aula con el YouTube real (receta n.º 4, sin modelo). Tercera ronda: cierres por nombre contra las ventanas reales, ⚠ con la app y sus ventanas, sin coincidencias falsas en `apps.abiertas` ni contradicciones con ella.
-5. **[En curso] Rendimiento en CPU** (ver la sección Rendimiento en CPU) — **Y** la medición, **N+Y** la dieta. (a) `num_thread` 6 configurable y precarga al arrancar, medido antes y después con `core.bench` (PR #9); `core.bench` con tokens de prefill, tok/s y tiempo hasta la primera palabra; probar que la política del centro deja cargar las DLL de `onnxruntime`, `PySide6` y `ctranslate2` y el binario de `llama-server`. (b) Dieta del prompt, y después `num_ctx` 4096: sistema ≤ 700 tokens, herramientas ≤ 900, historial viejo resumido, `num_predict` por tipo. (c) Batería de modelos y motor: LFM2.5-8B-A1B y los demás candidatos, Q4_0, flash attention, `llama-server` con slots guardados. Hito: en el banco real, la 1.ª pasada de las órdenes típicas ≤ 30 s de modelo, «abre X» nueva ≤ 5 s y la batería sin pérdidas; decisión de modelo y motor con números.
-6. **[En curso] Sistema y multimedia** — **N**. Hecho: atajos del router, `media.key`, `apps.close` y `apps.force_close`, botón del pánico (`Ctrl+Alt+Esc` y `/parar`). `media.sessions` y `media.control` (API WinRT `winrt-Windows.Media.Control`, versión fijada; sin ella caen a `media.key`). El índice relee el escritorio al buscar, así que un archivo nuevo sale sin reiniciar. Falta: volumen por app (`system.volume`), ventanas que devuelven dónde quedaron (mover, ajustar, monitor, `focus`, `minimize`), `clipboard`, energía (bloquear directo; suspender y apagar con confirmación), `pc_status`, `internet_status`, `find_file` y `read_file` con límites, y un escritorio falso con monitores en el banco. `run_terminal` más tarde, siempre con confirmación y el comando exacto a la vista. Hito: diez órdenes nuevas sin LLM o con una llamada, verificadas.
-7. **[Pendiente] Voz** — **Y**. Push-to-talk, VAD, STT medido (`faster-whisper` frente a Parakeet), Piper en streaming por frases y reacción inmediata. Hito: los tres ejemplos de arriba funcionan hablando, con la primera palabra hablada < 3 s tras acabar la orden.
-8. **[Pendiente] Personaje y memoria** — **N**. `personalidad.md` corta y editable con Seguridad y Maquinaria fijas en código detrás (las líneas que las contradigan se ignoran y se avisa); ruta N2 de charla sin herramientas; interruptores por tipo de acción con presets (lo apagado pregunta; contraseñas y pagos fuera de cualquier preset) que se traducen a `confirmaciones.json`; memoria discreta (SQLite + FTS5, sin datos personales); notas Markdown compatibles con Obsidian; recordatorios y check-ins. Hito: «recuérdame a las 18 regar las plantas» avisa a su hora; una charla corta tarda < 6 s.
-9. **[Pendiente] Overlay y bandeja** — **N** (+ arte propio). Proceso PySide6 aparte, estados, arrastrable, ⚠ junto al ratón, desactivable desde la bandeja; después, mini reproductor y skins. Hito: Diogenes reacciona a cada estado con < 3 % de CPU.
-10. **[Pendiente] Interfaz nativa** — **N+Y**. OCR de Windows con caja por palabra (clic por texto), árbol UIA resumido, ratón y teclado, selección de pantalla con OCR. Hito: una tarea dentro de una app sin protocolo ni búsqueda por URL.
-11. **[Pendiente] Trabajos y vigilancia** — **N**. Cola de trabajos con panel de pasos, hablarle a mitad, aviso si la pantalla no cambia; `watch_for` por diferencia de capturas + OCR + condición en código. Hito: «avísame cuando acabe la descarga» sin llamar al modelo en cada vistazo.
-12. **[Pendiente] Telegram desde el móvil** — **Y**. Bot propio (no el de clase), lista de chat IDs, confirmaciones por botones y `/parar`. Hito: abrir y cerrar algo desde el móvil con la ⚠ en botones.
-13. **[Pendiente] Husk** — **N**. Endpoint local con token y hooks de Claude Code, Codex y OpenCode con copia de seguridad, sin pisar los del usuario; solo observa y avisa. Hito: Diogenes avisa de que Claude Code pide permiso.
-14. **[Pendiente] Nube como planificador opcional** — **Y**. Solo en modo personal: `OpenAICompatProvider` desactivado por defecto, caída a local, filtro de datos. Hito: la misma orden con y sin red; sin red no se rompe.
-15. **[Pendiente] Wake word propia «Diógenes»** — **Y**. Hito: se activa sin teclas con menos de un falso positivo por hora.
-16. **[Pendiente] Visión** — **N+Y**. `screen.look` como último recurso, avisando de que tarda. Hito: una tarea que solo se resuelve viendo.
-17. **[Pendiente] Plugins y skins** — **N**. Plugins como servidores MCP aparte con manifiesto de permisos y hash aprobado (sus herramientas preguntan por defecto); skins como carpetas de sprites sin código. Hito: un plugin de ejemplo que pregunta antes de su primera acción.
+| N.º | Bloque | Estado |
+|---|---|---|
+| 1 | `feat/revision-y-ci`: agentes, CI en tres SO, `main` protegida, tests protegidos, análisis, traducciones | En curso |
+| 2 | `feat/confianza`: seguridad de un solo nodo, multiusuario, segundo factor, recuperación, deshacer, auditoría, privacidad, ataques | Borrador del autor |
+| 3 | `feat/i18n`: todo lo existente en español e inglés, `README.en.md` | Pendiente |
+| 4 | `feat/proveedores-llm`: catálogo, enrutador, agentes CLI (Claude Code, Codex, OpenCode), modo juego | Pendiente |
+| 5 | `feat/correo`: Gmail OAuth, IMAP/SMTP, Calendar, contactos | Pendiente |
+| 6 | `feat/sistema`: control casi completo del PC en tres SO | Pendiente |
+| 7 | `feat/home-assistant`: dispositivos reales; `casa-sim` solo como doble | Pendiente |
+| 8 | `feat/voz`: push-to-talk, palabra de activación, STT, TTS, en los dos idiomas | Pendiente |
+| 9 | `feat/instalador`: un comando por SO, asistente y migraciones | Pendiente |
+| — | **Hito v0.1**: del 1 al 9 en el PC. Se para y se usa una semana | Pendiente |
+| 10 | `feat/rutinas` | Pendiente |
+| 11 | `feat/documentos` | Pendiente |
+| 12 | `feat/nodos` (demonio en Rust; referencia: OpenClaw, sin su seguridad, con `THIRD_PARTY_NOTICES.md`) | Pendiente |
+| 13 | `feat/telegram` | Pendiente |
+| 14 | `feat/app-android` | Pendiente |
+| 15 | `perf/dieta-prompt` (sistema ≤ 700 tokens, herramientas ≤ 900, 200 órdenes por idioma) | Pendiente |
+| 16 | `feat/vision` | Pendiente |
+| 17 | `feat/copias` | Pendiente |
+| 18 | `feat/panel` | Pendiente |
+| 19 | `feat/avisos` | Pendiente |
+| 20 | `feat/personalidad-memoria` | Pendiente |
+| 21 | `feat/overlay` (Capri solo como referencia de diseño) | Pendiente |
+| 22 | `feat/husk-plugins` | Pendiente |
+| 23 | `docs/licencia` (propuesta; la elegimos nosotros) | Pendiente |
 
-Fuera de plan: relay cifrado propio (se usa Telegram), modo llamada de Discord, comentar partidas, minijuegos y usar Claude Code o Codex como cerebro. Los clips, como mucho, un atajo del router.
-
-## Personaje (opcional, fase 9)
+## Personaje (opcional, bloques 20 y 21)
 
 Inspiración: un compañero de escritorio que reacciona a lo que hace el agente. Para Diogenes, sin copiar a ningún personaje existente, con estética propia (el filósofo cínico de la tinaja, la lámpara):
 
@@ -309,7 +328,7 @@ Todo el overlay es opcional y se desactiva desde la bandeja del sistema.
 - Código específico de Windows detrás de `sys.platform == "win32"`, para que los tests puedan correr en Linux con dobles de prueba.
 - Tests en `tests/` para el índice de apps (con fixtures de `.acf`, `.vdf`, `.item` y la salida de `Get-StartApps`), el router, las recetas y `site_search`. El bucle del agente se prueba con un `LLMProvider` falso que devuelve llamadas a herramientas predefinidas.
 - No subas nunca `.env`, tokens, logs con datos personales, capturas ni modelos.
-- Ramas `feat/…` y `fix/…`, PR revisada por el otro integrante y commits pequeños en español que digan qué cambia y por qué.
+- Ramas `feat/…` y `fix/…` desde `main` actualizado, PR con qué, por qué y cómo probarlo, revisada como dice «Revisión sin humanos», y commits pequeños en español.
 - No toques `docker-compose.yml` ni `docker/` desde este repo. Si el modo personal necesita algo del stack de clase, se propone en el repo de clase.
 - **Informes**: la carpeta `informes/` (no versionada) guarda los 3 últimos informes que se le dan a Yeray (`informe-N-tema.md`, del 1 más antiguo al 3 más reciente). Con uno nuevo se borra el 1, se renumera y el nuevo pasa a ser el 3; si cambia el mismo informe, se edita. Reglas en `informes/LEEME.md`.
 - **Este fichero es la memoria del repo**: cualquier instrucción nueva que deba seguir un Claude Code que llegue por primera vez se escribe aquí (no en chats ni en ficheros sueltos). No se crean otros resúmenes de estado: la hoja de ruta de arriba es el estado.
