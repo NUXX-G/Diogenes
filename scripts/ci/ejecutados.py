@@ -13,8 +13,10 @@ import re
 import subprocess
 import sys
 import tempfile
-import xml.etree.ElementTree as ET  # nosec B405 (lo acaba de escribir pytest)
 from pathlib import Path
+from typing import Any
+
+from defusedxml import ElementTree as ET  # type: ignore[import-untyped]
 
 ROOT = Path(__file__).resolve().parents[2]
 DIRS = ("tests/seguridad", "tests/contrato", "tests/fuzz")
@@ -31,7 +33,7 @@ def exists(module: str, root: Path) -> bool:
     return path.with_suffix(".py").is_file() or path.is_dir()
 
 
-def problems(report: ET.Element, files: list[Path], root: Path) -> list[str]:
+def problems(report: Any, files: list[Path], root: Path) -> list[str]:
     found: list[str] = []
     seen: set[str] = set()
     for case in report.iter("testcase"):
@@ -70,7 +72,7 @@ def run(root: Path) -> list[str]:
         )
         if not report.is_file():
             return [f"pytest no ha dejado informe (código {done.returncode})"]
-        found = problems(ET.parse(report).getroot(), files, root)  # nosec B314 (lo acaba de escribir pytest)  # nosemgrep
+        found = problems(ET.parse(report).getroot(), files, root)
         # 0: todo pasa; 5: no hay tests (todo se saltó al importar, y ya se ha mirado por qué)
         return found or ([] if done.returncode in (0, 5) else [f"pytest acabó con código {done.returncode}"])
 
