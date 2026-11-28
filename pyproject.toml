@@ -63,3 +63,6 @@ timeout_constant = 5.0
 # baja o si algo sale de `nucleo`.
 nucleo = ["core/trust"]
 minimo = 85.0
+cobertura = 100
+max_lineas = 2000
+dependencias = ["cryptography", "pyotp"]

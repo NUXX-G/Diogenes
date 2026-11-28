@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 import yaml  # type: ignore[import-untyped]
 
-from scripts.ci import ejecutados, mutacion, protegidos, traducciones
+from scripts.ci import ejecutados, mutacion, nucleo, protegidos, traducciones
 
 RAIZ = Path(__file__).resolve().parents[2]
 PY = """
@@ -19,6 +19,7 @@ nucleo = ["core/trust"]
 minimo = 85.0
 cobertura = 100
 max_lineas = 2000
+dependencias = ["pyotp"]
 [tool.bandit]
 skips = ["B101"]
 [tool.mutmut]
@@ -110,6 +111,7 @@ def test_la_ci_va_en_su_propia_pr(ci: str, otro: str) -> None:
         ('nucleo = ["core/trust"]', "nucleo = []"),
         ("max_lineas = 2000", "max_lineas = 2001"),
         ("max_lineas = 2000", ""),
+        ('["pyotp"]', '["pyotp", "requests"]'),
         ('skips = ["B101"]', 'skips = ["B101", "B602"]'),
         ('skips = ["B101"]', 'skips = ["B101"]\nexclude_dirs = ["core"]'),
         ("[tool.diogenes.mutacion]", "[tool.diogenes.otra]"),
@@ -151,7 +153,7 @@ def test_el_nucleo_no_puede_desaparecer() -> None:
 
 
 def test_enlaces_y_submodulos() -> None:
-    listado = "100644 blob a\tcore/a.py\0120000 blob b\tcore/b.py\0160000 commit c\tsub\0"
+    listado = "100644 blob a\tcore/a.py\x00120000 blob b\tcore/b.py\x00160000 commit c\tsub\0"
     assert len(protegidos.odd_modes(["core/a.py", "core/b.py", "sub", "nuevo"], listado)) == 2
 
 
@@ -519,3 +521,59 @@ def test_mutacion_de_punta_a_punta(
     monkeypatch.setattr(mutacion, "STATS", tmp_path / "mutants/s.json")
     monkeypatch.setattr(mutacion.subprocess, "run", run)
     assert mutacion.main() == esperado
+
+
+# --- tamaño y dependencias del núcleo -------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "bueno",
+    ["import json", "from pathlib import Path", "from core.trust.x import y", "import core.trust", "import pyotp.totp"],
+)
+def test_lo_que_puede_importar_el_nucleo(tmp_path: Path, bueno: str) -> None:
+    _escribe(tmp_path, **{"core/trust/a.py": bueno})
+    assert nucleo.problems(tmp_path, "core/trust", 10, ["pyotp"]) == []
+
+
+@pytest.mark.parametrize(
+    "malo",
+    [
+        "import requests",
+        "from core.agent import Agent",
+        "from core.trustee import x",
+        "from . import x",
+        "def f():\n    import hands.apps",
+        "import importlib",
+        "from importlib import import_module",
+        "x = __import__('core.agent')",
+        "eval('1')",
+    ],
+)
+def test_lo_que_no_puede_importar_el_nucleo(tmp_path: Path, malo: str) -> None:
+    _escribe(tmp_path, **{"core/trust/sub/a.py": malo})
+    assert len(nucleo.problems(tmp_path, "core/trust", 10, ["pyotp"])) == 1
+
+
+def test_el_nucleo_tiene_un_tamano_maximo(tmp_path: Path) -> None:
+    _escribe(tmp_path, **{"core/trust/a.py": "x = 1\n" * 6, "core/trust/b.py": "x = 1\n" * 5})
+    assert nucleo.problems(tmp_path, "core/trust", 11, []) == []
+    assert len(nucleo.problems(tmp_path, "core/trust", 10, [])) == 1
+
+
+@pytest.mark.parametrize(("tests", "cobertura", "mal"), [(0, 0, 0), (1, 0, 1), (0, 2, 1)])
+def test_nucleo_de_punta_a_punta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tests: int, cobertura: int, mal: int
+) -> None:
+    monkeypatch.setattr(nucleo, "ROOT", tmp_path)
+    _escribe(tmp_path, **{"pyproject.toml": PY})
+    assert nucleo.main() == 0  # todavía no hay núcleo
+    _escribe(tmp_path, **{"core/trust/a.py": "x = 1\n", "tests/seguridad/test_a.py": BUENO})
+    vistas: list[list[str]] = []
+
+    def run(args: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
+        vistas.append(args)
+        return subprocess.CompletedProcess(args, tests if "run" in args else cobertura)
+
+    monkeypatch.setattr(nucleo.subprocess, "run", run)
+    assert nucleo.main() == mal
+    assert "--branch" in vistas[0] and "tests/seguridad" in vistas[0] and "--fail-under=100" in vistas[1]
