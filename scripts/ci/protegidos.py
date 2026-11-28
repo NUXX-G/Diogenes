@@ -118,9 +118,9 @@ def weaker(before: dict[str, Any], after: dict[str, Any], *, implementation: boo
                 problems.append(f"baja {key} de mutación: {old.get(key)} → {new.get(key)}")
         if missing := set(old.get("nucleo", [])) - set(new.get("nucleo", [])):
             problems.append(f"saca del núcleo: {sorted(missing)}")
-        if old and set(new.get("dependencias", [])) - set(old.get("dependencias", [])):
-        problems.append("añade dependencias al núcleo")
-    if "max_lineas" in old and int(new.get("max_lineas", 10**9)) > int(old["max_lineas"]):
+        if set(new.get("dependencias", [])) - set(old.get("dependencias", [])):
+            problems.append("añade dependencias al núcleo")
+        if "max_lineas" in old and int(new.get("max_lineas", 10**9)) > int(old["max_lineas"]):
             problems.append("sube el tamaño máximo del núcleo")
     for key in ("skips", "exclude_dirs", "exclude"):
         old_list, new_list = (set(_section(d, ("tool", "bandit")).get(key, [])) for d in (before, after))
