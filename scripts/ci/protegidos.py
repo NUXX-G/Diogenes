@@ -53,9 +53,13 @@ TRIPWIRES = re.compile(
 )
 # Y en el núcleo tampoco supresiones de los analizadores.
 CORE_TRIPWIRES = re.compile(r"nosec|nosem|type:\s*ignore|noqa|mypy:|no_type_check|ruff:|fmt:\s*off", re.IGNORECASE)
-FORBIDDEN_NAMES = re.compile(r"^\s*(?:name\s*:\s*)?[\"']?guardia[\"']?\s*(?::|$)", re.IGNORECASE | re.MULTILINE)
+# Los únicos workflows y, en ci.yml, los únicos trabajos. Se exige la forma de bloque más simple de YAML, sin alias,
+# escapes ni mapas en línea: así un trabajo no puede hacerse pasar por la guardia.
+WORKFLOWS = (".github/workflows/ci.yml", ".github/workflows/guardia.yml")
+JOBS = frozenset({"python", "analisis", "mutacion", "fuzzing", "rust", "android", "ci"})
 # Secciones de pyproject que deciden qué se prueba: solo cambian en una PR de CI o de tests.
 FROZEN = (
+    ("dependency-groups",),
     ("tool", "pytest"),
     ("tool", "mutmut"),
     ("tool", "coverage"),
@@ -235,6 +239,26 @@ def modules_of(commit: str) -> set[str]:
     return {m for n in names if n.endswith(".py") for m in re.findall(pattern, show(commit, n) or "")}
 
 
+def workflow_problems(path: str, text: str | None) -> list[str]:
+    if text is None:
+        return []
+    if path not in WORKFLOWS:
+        return [f"{path}: solo se admiten {', '.join(WORKFLOWS)}"]
+    found = []
+    expected = JOBS if path == WORKFLOWS[0] else frozenset({"guardia"})
+    tops = [line for line in text.splitlines() if re.match(r"[^\s#]", line)]
+    start = text.splitlines().index("jobs:") if tops.count("jobs:") == 1 else None
+    if start is None or not all(re.fullmatch(r"[a-z-]+:( [^{\[&*!|>'\"]*)?", line) for line in tops):
+        return [f"{path} no tiene la forma esperada"]
+    for line in text.splitlines()[start + 1 :]:
+        job = re.match(r" {0,3}([^\s#].*)", line)
+        if job and (not line.startswith("  ") or line[2:] not in {f"{name}:" for name in expected}):
+            found.append(f"{path}: trabajo no admitido: {line.strip()[:40]}")
+        if re.match(r" {4}[\"']?name\b", line) or (re.match(r" {0,6}\S", line) and re.search(r"<<\s*:|&\w|\t", line)):
+            found.append(f"{path}: un trabajo no puede cambiar de nombre: {line.strip()[:40]}")
+    return found
+
+
 def judge(paths: list[str], read: Read, base: str, head: str) -> list[str]:
     """Los problemas de la PR. Lista vacía: vale."""
     problems = [m] if (m := mixture(paths)) else []
@@ -270,8 +294,7 @@ def judge(paths: list[str], read: Read, base: str, head: str) -> list[str]:
         before, after = read(base, path), read(head, path)
         if before is not None and after is None:
             problems.append(f"{path} desaparece")
-        if path != ".github/workflows/guardia.yml" and FORBIDDEN_NAMES.search(after or ""):
-            problems.append(f"{path} usa el nombre reservado «guardia»")
+        problems += workflow_problems(path, after)
         if re.search(r":\s*[\"']?write\b|write-all", after or ""):
             problems.append(f"{path} pide permisos de escritura")
     return problems

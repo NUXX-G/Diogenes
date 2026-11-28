@@ -42,7 +42,17 @@ DECORATORS: tuple[list[str], ...] = (["classmethod"], ["staticmethod"], [])
 UNMUTATED = frozenset({"__new__", "__setattr__", "__getattribute__", "__getattr__", "_generate_next_value_"})
 SPECIAL = frozenset({"typing", "typing_extensions", "enum", "abc"})
 BUILTINS = frozenset({"len", "isinstance"})
-LOGIC = (ast.BoolOp, ast.Compare, ast.IfExp, ast.Lambda, ast.NamedExpr, ast.Not, ast.comprehension, ast.Await)
+LOGIC = (
+    ast.BoolOp,
+    ast.BinOp,
+    ast.Compare,
+    ast.IfExp,
+    ast.Lambda,
+    ast.NamedExpr,
+    ast.Not,
+    ast.comprehension,
+    ast.Await,
+)
 SIMPLE = (ast.Constant, ast.Name, ast.Attribute, ast.Tuple, ast.expr_context)
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 TESTS = ("tests/seguridad", "tests/contrato", "tests/unidad/trust")
@@ -108,7 +118,8 @@ def hidden(source: str) -> list[str]:
             found.append(f"{node.name} no está en el primer nivel")
         if isinstance(node, ast.ImportFrom) and node.module in SPECIAL and any(x.asname for x in node.names):
             found.append(f"alias en un import de {node.module}")
-        if isinstance(node, ast.Name) and node.id == "Protocol" and id(node) not in as_base:
+        used = getattr(node, "id", getattr(node, "attr", None))
+        if isinstance(node, (ast.Name, ast.Attribute)) and used == "Protocol" and id(node) not in as_base:
             found.append("Protocol fuera de las bases de una clase")
         if not isinstance(node, FUNCTIONS):
             continue
@@ -133,6 +144,11 @@ def hidden(source: str) -> list[str]:
     return found
 
 
+def is_simple(call: ast.Call) -> bool:
+    """Solo nombres, atributos, constantes y tuplas como argumentos: lista blanca, porque dentro no se muta nada."""
+    return not call.keywords and all(isinstance(x, SIMPLE) for arg in call.args for x in ast.walk(arg))
+
+
 def has_logic(node: ast.AST) -> bool:
     return any(isinstance(x, LOGIC) for x in ast.walk(node))
 
@@ -142,7 +158,7 @@ def unmutated_places(tree: ast.Module, classes: list[ast.ClassDef]) -> list[str]
     el módulo o en el cuerpo de una clase."""
     found = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and ast.unparse(node.func) in BUILTINS and any(has_logic(a) for a in node.args):
+        if isinstance(node, ast.Call) and ast.unparse(node.func) in BUILTINS and not is_simple(node):
             found.append(f"lógica dentro de {ast.unparse(node.func)}()")
         names = [getattr(node, k, None) for k in ("name", "asname", "arg", "attr")] if hasattr(node, "lineno") else []
         stored = isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node.id in BUILTINS
@@ -150,7 +166,7 @@ def unmutated_places(tree: ast.Module, classes: list[ast.ClassDef]) -> list[str]
             found.append("len o isinstance cambian de significado")
     for holder in classes:
         for decorator in holder.decorator_list:
-            if not ast.unparse(decorator).startswith("dataclass") or has_logic(decorator):
+            if not re.fullmatch(r"dataclass(\((\w+=(True|False)(, )?)*\))?", ast.unparse(decorator)):
                 found.append(f"{holder.name} lleva el decorador {ast.unparse(decorator)}")
     for statement in [s for body in (tree.body, *(c.body for c in classes)) for s in body]:
         if isinstance(statement, (*FUNCTIONS, ast.ClassDef, ast.Import, ast.ImportFrom)):

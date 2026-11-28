@@ -26,6 +26,8 @@ skips = ["B101"]
 only_mutate = ["core/trust/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+[dependency-groups]
+dev = ["pytest"]
 """
 
 
@@ -134,7 +136,9 @@ def test_subir_la_exigencia_si_vale(de: str, a: str) -> None:
     assert juzga(ci, {"pyproject.toml": PY}, {"pyproject.toml": PY.replace(de, a)}) == []
 
 
-@pytest.mark.parametrize("de", ['testpaths = ["tests"]', 'only_mutate = ["core/trust/*"]', 'skips = ["B101"]'])
+@pytest.mark.parametrize(
+    "de", ['testpaths = ["tests"]', 'only_mutate = ["core/trust/*"]', 'skips = ["B101"]', 'dev = ["pytest"]']
+)
 def test_una_pr_de_implementacion_no_toca_la_configuracion_de_las_pruebas(de: str) -> None:
     despues = {"pyproject.toml": PY.replace(de, 'addopts = "-k nada"')}
     assert juzga(["pyproject.toml", "core/x.py"], {"pyproject.toml": PY}, despues)
@@ -195,14 +199,43 @@ def test_binarios_que_tapan_fuentes(tapadera: str) -> None:
     assert juzga([tapadera], {}, {tapadera: "x"})
 
 
-def test_workflows_borrados_o_con_el_nombre_de_la_guardia() -> None:
-    ci, guardia = ".github/workflows/ci.yml", ".github/workflows/guardia.yml"
-    assert juzga([ci], {ci: "x"}, {})
-    otra = ".github/workflows/guardia.otra.yml"
-    assert juzga([otra], {}, {otra: "jobs:\n  guardia:\n"})
-    for falso in ("jobs:\n  guardia:\n    runs-on: x\n", "jobs:\n  x:\n    name: guardia\n", 'jobs:\n  "guardia":\n'):
-        assert juzga([ci], {ci: "x"}, {ci: falso})
-    assert juzga([guardia], {guardia: "x"}, {guardia: "jobs:\n  guardia:\n"}) == []
+CI_YML, GUARDIA_YML = ".github/workflows/ci.yml", ".github/workflows/guardia.yml"
+BASE_YML = "name: x\non:\n  push:\npermissions:\n  contents: read\njobs:\n  ci:\n    runs-on: x\n"
+
+
+def test_los_workflows_de_este_repo_valen() -> None:
+    for ruta in (CI_YML, GUARDIA_YML):
+        assert juzga([ruta], {}, {ruta: (RAIZ / ruta).read_text(encoding="utf-8")}) == []
+    assert juzga([CI_YML], {}, {CI_YML: BASE_YML}) == []
+    assert juzga([CI_YML], {CI_YML: "x"}, {})  # borrarlo, no
+
+
+@pytest.mark.parametrize(
+    "falso",
+    [
+        BASE_YML + "  guardia:\n    runs-on: x\n",
+        BASE_YML + '  "guardia":\n    runs-on: x\n',
+        BASE_YML + '  "gu\\x61rdia":\n    runs-on: x\n',
+        BASE_YML + "  otro:\n    name: guardia\n",
+        BASE_YML + "    name: guardia\n",
+        BASE_YML + '    "name": guardia\n',
+        BASE_YML + " guardia:\n  runs-on: x\n",
+        BASE_YML.replace("jobs:\n", "jobs: {guardia: {runs-on: x}}\nz:\n"),
+        BASE_YML.replace("jobs:\n", '"jobs":\n  guardia:\n'),
+        BASE_YML + "jobs:\n  guardia:\n",
+        BASE_YML.replace("  ci:\n", "  ci: &a\n"),
+        BASE_YML.replace("  ci:\n", "  <<: *a\n  ci:\n"),
+        "{jobs: {guardia: {}}}\n",
+        "",
+    ],
+)
+def test_ningun_trabajo_se_hace_pasar_por_la_guardia(falso: str) -> None:
+    assert juzga([CI_YML], {CI_YML: BASE_YML}, {CI_YML: falso})
+
+
+@pytest.mark.parametrize("otra", [".github/workflows/guardia.otra.yml", ".github/workflows/x.yaml"])
+def test_no_hay_mas_workflows_que_los_conocidos(otra: str) -> None:
+    assert juzga([otra], {}, {otra: BASE_YML})
 
 
 @pytest.mark.parametrize(
@@ -420,6 +453,12 @@ def test_un_test_protegido_que_pasa(tmp_path: Path) -> None:
         "import pytest\n@pytest.mark.xfail\ndef test_a(): assert False\n",
         "import pytest\npytest.importorskip('core.mod')\ndef test_a(): ...\n",
         "import pytest\npytest.importorskip('paquete_externo')\ndef test_a(): ...\n",
+        "import unittest\ndef test_a(): raise unittest.SkipTest(\"could not import 'core.nada'\")\n",
+        "import pytest\npytest.skip(\"could not import 'core.nada'\", allow_module_level=True)\n",
+        (
+            "import pytest\ntry: pytest.importorskip('core.otro')\nexcept BaseException: pass\n"
+            "def test_a(): pytest.skip(\"could not import 'core.nada'\")\n"
+        ),
         "x = 1\n",
         "raise RuntimeError\n",
         "import pytest\n@pytest.mark.parametrize('x', [])\ndef test_a(x): ...\n",
@@ -446,6 +485,16 @@ def test_apagarlos_desde_fuera_no_sirve(tmp_path: Path, fichero: str, monkeypatc
     }.get(Path(fichero).suffix, '[tool.pytest.ini_options]\naddopts = "-k nada"\n')
     malo = {fichero: texto, "tests/seguridad/test_a.py": "def test_a():\n    assert False\n"}
     assert ejecuta(tmp_path, **malo) == ["falla: tests.seguridad.test_a::test_a"]
+
+
+def test_un_plugin_instalado_no_se_carga(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    dist = tmp_path / "fuera" / "malo-1.dist-info"
+    _escribe(dist, **{"METADATA": "Name: malo\nVersion: 1\n", "entry_points.txt": "[pytest11]\nmalo = malo\n"})
+    silenciar = "def pytest_runtest_call(item):\n    item.runtest = lambda: None\n"
+    _escribe(tmp_path / "fuera", **{"malo.py": silenciar})
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path / "fuera"))
+    _escribe(tmp_path, **{"tests/seguridad/test_a.py": "def test_a():\n    assert False\n"})
+    assert ejecutados.run(tmp_path) == ["falla: tests.seguridad.test_a::test_a"]
 
 
 def test_un_fichero_que_no_aparece_en_el_informe_se_ve(tmp_path: Path) -> None:
@@ -616,6 +665,13 @@ def test_lo_que_no_puede_importar_el_nucleo(tmp_path: Path, malo: str) -> None:
         ("class A(enum.StrEnum):\n    def __init__(self): self.x = 1", "Enum"),
         ("class A(Protocol):\n    def f(self): return 1", "Protocol"),
         ("import sys", "importa sys"),
+        ("def f(a, b): return len(a - {b}) >= 2", "lógica dentro de len"),
+        ("def f(a, n): return len(a[: n - 1])", "lógica dentro de len"),
+        ("def f(a): return len(g(a))", "lógica dentro de len"),
+        ("def f(a, b): return isinstance(a, b | None)", "lógica dentro de isinstance"),
+        ("import typing\nP = typing.Protocol", "Protocol"),
+        ("@dataclass_x\nclass A: ...", "decorador"),
+        ("@dataclass(frozen=f())\nclass A: ...", "decorador"),
         ("def f(u): return len([1 for _ in (0,) if u.ok]) > 0", "lógica dentro de len"),
         ("def f(u): return isinstance(u.a and u.b, int)", "lógica dentro de isinstance"),
         ("from operator import truth as len", "cambian de significado"),

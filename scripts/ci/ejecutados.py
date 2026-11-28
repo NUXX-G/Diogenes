@@ -8,6 +8,7 @@ el resultado test a test. El único salto permitido es `importorskip` de un mód
 
 from __future__ import annotations
 
+import ast
 import os
 import re
 import subprocess
@@ -30,6 +31,13 @@ def test_files(root: Path) -> list[Path]:
     )
 
 
+def declared(file: Path) -> set[str]:
+    """Los módulos que ese fichero de test pide con `importorskip("...")`: los únicos por los que se puede saltar."""
+    calls = [n for n in ast.walk(ast.parse(file.read_text(encoding="utf-8"))) if isinstance(n, ast.Call)]
+    names = [c.args[0] for c in calls if c.args and ast.unparse(c.func) == "pytest.importorskip"]
+    return {n.value for n in names if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+
+
 def exists(module: str, root: Path) -> bool:
     path = root.joinpath(*module.split("."))
     return path.with_suffix(".py").is_file() or path.is_dir()
@@ -37,6 +45,7 @@ def exists(module: str, root: Path) -> bool:
 
 def problems(report: Any, files: list[Path], root: Path) -> list[str]:
     found: list[str] = []
+    allowed = {".".join(f.relative_to(root).with_suffix("").parts): declared(f) for f in files}
     seen: set[str] = set()
     for case in report.iter("testcase"):
         name = f"{case.get('classname')}::{case.get('name')}"
@@ -46,7 +55,9 @@ def problems(report: Any, files: list[Path], root: Path) -> list[str]:
         if (skip := case.find("skipped")) is not None:
             module = MISSING.search(f"{skip.get('message')} {skip.text}")
             ours = module is not None and module.group(1).startswith(("core.", "hands."))
-            if module is None or not ours or exists(module.group(1), root):
+            places = (str(case.get("classname")), str(case.get("name")))
+            asked = any(module and module.group(1) in names for f, names in allowed.items() if f in places)
+            if module is None or not ours or not asked or exists(module.group(1), root):
                 found.append(f"se salta: {name} ({skip.get('message')})")
     for file in files:
         dotted = ".".join(file.relative_to(root).with_suffix("").parts)
@@ -63,10 +74,11 @@ def run(root: Path) -> list[str]:
         config, report = Path(tmp) / "pytest.ini", Path(tmp) / "informe.xml"
         config.write_text(CONFIG.format(root=root.as_posix()), encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if k not in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS")}
+        env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"  # un plugin instalado podría falsear el resultado
         done = subprocess.run(
             [
                 *(sys.executable, "-P", "-m", "pytest", "-q", "-c", str(config), f"--rootdir={root.as_posix()}"),
-                *("--noconftest", "-p", "no:cacheprovider", "--strict-markers"),
+                *("--noconftest", "-p", "no:cacheprovider", "-p", "pytest_asyncio.plugin", "--strict-markers"),
                 *("-o", "xfail_strict=true", "--runxfail", f"--junitxml={report}", *map(str, files)),
             ],
             cwd=root,
