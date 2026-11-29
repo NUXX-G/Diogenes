@@ -244,6 +244,7 @@ class WindowsBody:
             return "La ventana ya no está delante."
         for char in move.text:
             self._unicode(char)
+        time.sleep(0.3)
         return "Escrito."
 
     def _unicode(self, char: str) -> None:

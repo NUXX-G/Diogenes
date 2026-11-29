@@ -16,6 +16,7 @@ from hands.apps.models import normalize
 
 KINDS = ("pulsa", "escribe", "tecla", "baja", "sube", "espera", "abre", "mira", "hecho", "imposible", "pregunta")
 MAX_STEPS, MAX_SECONDS = 40, 600.0
+MAX_BATCH = 8
 STUCK, GIVE_UP = 2, 6  # sin cambios seguidos: se avisa y se cambia de método; después se deja
 # Siempre preguntan, estén donde estén. Pagar y las contraseñas no se preguntan: no se hacen.
 ASK = (
@@ -123,9 +124,9 @@ class Body(Protocol):
 
 
 class Brain(Protocol):
-    async def next(self, goal: str, view: View, past: list[Past], note: str) -> Move: ...
+    async def next(self, goal: str, view: View, past: list[Past], note: str) -> list[Move]: ...
     async def point(self, view: View, target: str) -> tuple[float, float] | None: ...
-    async def check(self, goal: str, view: View, claim: str) -> bool: ...
+    async def check(self, goal: str, view: View, claim: str) -> str | None: ...  # lo que se ve si está conseguido
 
 
 Ask = Callable[[str], Awaitable[bool]]
@@ -197,7 +198,7 @@ class Pilot:
             return end(False, "He parado: has cogido el ratón o el teclado.")
 
     async def _drive(self, goal: str, past: list[Past], end: Callable[[bool, str], Outcome], started: float) -> Outcome:
-        still, doubts, note = 0, 0, ""
+        still, doubts, waits, looked, note = 0, 0, 0, 0, ""
         for _ in range(self._max_steps):
             if time.monotonic() - started > self._max_seconds:
                 return end(False, f"Se me acaba el tiempo. {_summary(past)}")
@@ -206,40 +207,71 @@ class Pilot:
             view = await self._body.look(image=still >= STUCK)
             if not view.controls and view.image is None:  # un juego, un vídeo: no hay lista, solo la vista
                 view = await self._body.look(image=True)
-            move = self._fit(view, await self._brain.next(goal, view, past, note))
+            # antes de pensar más pasos: ¿ya está? Si no se mira, sigue pulsando y estropea lo conseguido
+            if past and past[-1].changed and past[-1].move.kind != "abre" and len(past) != looked:
+                looked = len(past)
+                if (seen := await self._brain.check(goal, await self._body.look(image=True), "")) is not None:
+                    return end(True, seen)
+            batch = (await self._brain.next(goal, view, past, note))[:MAX_BATCH] or [Move("mira")]
             note = ""
-            if move.kind == "pregunta":
-                return end(False, move.text or move.why or "¿Qué quieres que haga?")
-            if move.kind == "imposible":
-                return end(False, f"No puedo: {move.text or move.why}. {_summary(past)}")
-            if move.kind == "hecho":
-                # no se afirma lo que no se ve: lo confirma otra mirada, con imagen y sin saber qué se ha hecho
-                if await self._brain.check(goal, await self._body.look(image=True), move.text):
-                    return end(True, move.text or "Hecho.")
-                doubts += 1
-                if doubts > 2:
-                    return end(False, f"Creo que lo he hecho, pero no consigo verlo en la pantalla. {_summary(past)}")
-                note = "En la pantalla NO se ve que el objetivo esté conseguido. Sigue, o di «imposible»."
-                continue
-            if (problem := self._unfit(view, move)) is not None:
-                past.append(Past(move, problem, False))
-                note, still = problem, still + 1
-            elif (verdict := self._rules.check(view, move)).startswith("no:"):
-                return end(False, f"Me paro: {verdict[3:].strip()}.")
-            elif verdict and not (self._ask is not None and await self._ask(verdict.partition(": ")[2])):
-                return end(False, f"No lo he hecho: no has confirmado {verdict.partition(': ')[2]}.")
-            else:
+            for n, raw in enumerate(batch):
+                if n:  # la tanda se decidió con la ventana de antes: si ya es otra, o el control no está, se vuelve a pensar
+                    self._hold()
+                    before, view = view, await self._body.look(image=False)
+                    if (view.title, view.app) != (before.title, before.app):
+                        note = f"Ahora la ventana es «{view.title[:40]}»."
+                        break
+                move = self._fit(view, raw)
+                if move.kind == "pregunta":
+                    return end(False, move.text or move.why or "¿Qué quieres que haga?")
+                if move.kind == "imposible" and past:
+                    seen = await self._brain.check(goal, await self._body.look(image=True), "")
+                    if seen is not None:
+                        return end(True, seen or move.text)  # se ha liado al decirlo, pero se ve conseguido
+                if move.kind == "imposible":
+                    return end(False, f"No puedo: {move.text or move.why}. {_summary(past)}")
+                if move.kind == "hecho":
+                    # no se afirma lo que no se ve: lo confirma otra mirada, con imagen y sin saber qué se ha hecho
+                    if (
+                        seen := await self._brain.check(goal, await self._body.look(image=True), move.text)
+                    ) is not None:
+                        return end(True, move.text or seen or "Hecho.")
+                    doubts += 1
+                    if doubts > 2:
+                        return end(
+                            False, f"Creo que lo he hecho, pero no consigo verlo en la pantalla. {_summary(past)}"
+                        )
+                    note = "En la pantalla NO se ve que el objetivo esté conseguido. Sigue, o di «imposible»."
+                    break
+                if (problem := self._unfit(view, move)) is not None:
+                    past.append(Past(move, problem, False))
+                    note, still = problem, still + 1
+                    break
+                if (verdict := self._rules.check(view, move)).startswith("no:"):
+                    return end(False, f"Me paro: {verdict[3:].strip()}.")
+                if verdict and not (self._ask is not None and await self._ask(verdict.partition(": ")[2])):
+                    return end(False, f"No lo he hecho: no has confirmado {verdict.partition(': ')[2]}.")
                 done = await self._act(view, move)
                 after = await self._body.look(image=False)
                 changed = after.mark != view.mark
                 past.append(Past(move, done, changed))
-                still = 0 if changed or move.kind in ("espera", "mira") else still + 1
-                if not changed and move.kind not in ("espera", "mira"):
-                    note = f"«{move.kind} {move.target or move.text}» no ha cambiado nada a la vista. No lo repitas igual: prueba otra cosa."
-            if self._on_step and past:
-                self._on_step(past[-1])
+                if self._on_step:
+                    self._on_step(past[-1])
+                if changed or move.kind in ("espera", "mira"):
+                    still = 0 if changed else still
+                    waits = 0 if changed else waits + 1
+                    if waits >= GIVE_UP:
+                        return end(False, f"Llevo mucho mirando sin avanzar. {_summary(past)}")
+                    continue
+                still += 1
+                if still < STUCK:  # uno suelto no dice nada: pulsar otro 5 cuando ya se ve un 5 no cambia lo que se ve
+                    continue
+                note = f"«{move.kind} {move.target or move.text}» no ha cambiado nada a la vista. No lo repitas igual: prueba otra cosa."
+                break
             if still >= GIVE_UP:
                 return end(False, f"Llevo {still} pasos sin que cambie nada, así que paro. {_summary(past)}")
+            if len(past) >= self._max_steps:
+                break
         return end(False, f"He llegado al límite de pasos. {_summary(past)}")
 
     def _hold(self) -> None:
@@ -248,26 +280,37 @@ class Pilot:
 
     @staticmethod
     def _fit(view: View, move: Move) -> Move:
-        """El nombre que dice el modelo, llevado al control de verdad: exacto o el único que lo contiene."""
-        if move.kind not in ("pulsa", "escribe") or not move.target:
+        """Lo que dice el modelo, llevado a algo que existe: el control exacto o el único que lo contiene."""
+        target = move.target
+        if move.kind == "tecla" and move.text and any(normalize(c.name) == normalize(move.text) for c in view.controls):
+            move, target = Move("pulsa", move.text, "", move.why), move.text  # «tecla: Cinco» es pulsar el Cinco
+        if move.kind not in ("pulsa", "escribe") or not target:
             return move
-        wanted = normalize(move.target)
+        wanted = normalize(target)
         found = [c for c in view.controls if normalize(c.name) == wanted]
         if not found and wanted:
             found = [c for c in view.controls if f" {wanted} " in f" {normalize(c.name)} "]
             found = found if len(found) == 1 else []
-        return Move(move.kind, move.target, move.text, move.why, found[0].id, None) if found else move
+        if found and move.kind == "escribe" and found[0].role not in ("textbox", "combobox"):
+            return (
+                Move("escribe", "", move.text, move.why)
+                if move.text
+                else Move("pulsa", target, "", move.why, found[0].id)
+            )
+        return Move(move.kind, target, move.text, move.why, found[0].id, None) if found else move
 
     @staticmethod
     def _unfit(view: View, move: Move) -> str | None:
         if move.kind not in KINDS:
             return f"«{move.kind}» no es una acción."
+        if move.kind == "escribe" and not move.target:
+            return None  # se teclea en lo que tenga el foco, como haría una persona
         if move.kind in ("pulsa", "escribe") and not move.id and view.controls and view.image is None:
             return f"No hay ningún control que se llame «{move.target[:40]}» en esta ventana."
         return None
 
     async def _act(self, view: View, move: Move) -> str:
-        if move.kind in ("pulsa", "escribe") and not move.id:
+        if move.kind in ("pulsa", "escribe") and not move.id and move.target:
             point = await self._brain.point(view, move.target)
             if point is None or not (0 <= point[0] <= 1 and 0 <= point[1] <= 1):
                 return f"No veo «{move.target[:40]}»."

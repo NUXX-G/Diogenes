@@ -63,19 +63,22 @@ class Calculadora:
 
 class Guion:
     def __init__(self, *moves: Move, ve: bool = True) -> None:
+        self.ultimo = ""
         self.moves, self.ve, self.notas, self.vistas = list(moves), ve, list[str](), list[View]()
 
-    async def next(self, goal: str, view: View, past: list[Past], note: str) -> Move:
+    async def next(self, goal: str, view: View, past: list[Past], note: str) -> list[Move]:
         self.notas.append(note)
         self.vistas.append(view)
-        return self.moves.pop(0) if len(self.moves) > 1 else self.moves[0]
+        move = self.moves.pop(0) if len(self.moves) > 1 else self.moves[0]
+        self.ultimo = move.kind
+        return [move]
 
     async def point(self, view: View, target: str) -> tuple[float, float] | None:
         return (0.5, 0.5) if target != "lo que no está" else None
 
-    async def check(self, goal: str, view: View, claim: str) -> bool:
+    async def check(self, goal: str, view: View, claim: str) -> str | None:
         assert view.image is not None
-        return self.ve
+        return "Se ve." if self.ve and (claim or self.ultimo in ("hecho", "imposible")) else None
 
 
 def pulsa(*names: str) -> list[Move]:
@@ -124,7 +127,7 @@ async def test_si_no_cambia_nada_se_avisa_se_mira_con_imagen_y_al_final_se_para(
     pc, llm = Muerta(), Guion(*pulsa("Cinco"))
     out = await hace(pc, llm)
     assert not out.done and "sin que cambie nada" in out.message and len(out.steps) == 6
-    assert "no ha cambiado nada" in llm.notas[1] and llm.vistas[2].image is not None
+    assert "no ha cambiado nada" in llm.notas[2] and llm.vistas[2].image is not None
 
 
 async def test_un_juego_sin_controles_se_maneja_con_la_vista() -> None:
@@ -141,7 +144,7 @@ async def test_si_el_dueno_coge_el_raton_se_para_antes_de_pulsar() -> None:
     pc = Calculadora()
 
     class Mueve(Guion):
-        async def next(self, *a: Any) -> Move:
+        async def next(self, *a: Any) -> list[Move]:
             pc.activo = True
             return await super().next(*a)
 
@@ -151,9 +154,9 @@ async def test_si_el_dueno_coge_el_raton_se_para_antes_de_pulsar() -> None:
 
 async def test_el_panico_corta_al_momento() -> None:
     class Lento(Guion):
-        async def next(self, *a: Any) -> Move:
+        async def next(self, *a: Any) -> list[Move]:
             await asyncio.sleep(60)
-            return Move("hecho")
+            return [Move("hecho")]
 
     task = asyncio.create_task(hace(Calculadora(), Lento(Move("hecho"))))
     await asyncio.sleep(0.02)
@@ -236,10 +239,58 @@ def test_lo_normal_no_pregunta(boton: str) -> None:
 
 def test_el_modelo_solo_puede_nombrar_lo_que_hay() -> None:
     view = View("t", "a", (Control(1, "Cinco"), Control(2, "Más")))
-    assert schema(view)["properties"]["control"]["enum"] == ["", "Cinco", "Más"]
-    assert "enum" not in schema(View("t", "a", (), (), b"x"))["properties"]["control"]
-    assert parse('{"paso":"pulsa","control":"Cinco","texto":"","porque":"x"}').target == "Cinco"
-    assert parse("no es json").kind == "mira" and parse("[1]").kind == "mira"
+
+    def names(v: View) -> Any:
+        kinds = schema(v)["properties"]["b_pasos"]["items"]["anyOf"]
+        return next(k for k in kinds if k["properties"]["a_paso"]["const"] == "pulsa")["properties"]["b_control"].get(
+            "enum"
+        )
+
+    assert names(view) == ["Cinco", "Más"] and names(View("t", "a", (), (), b"x")) is None
+    found = parse(
+        '{"a_pienso":"x","b_pasos":[{"a_paso":"pulsa","b_control":"Cinco"},{"a_paso":"tecla","b_tecla":"enter"}]}'
+    )
+    assert [(m.kind, m.target, m.text) for m in found] == [("pulsa", "Cinco", ""), ("tecla", "", "enter")]
+    for malo in ("no es json", "[1]", "{}", '{"b_pasos": 3}', '{"b_pasos": ["x"]}'):
+        assert [m.kind for m in parse(malo)] == ["mira"]
+
+
+async def test_una_tanda_se_corta_si_cambia_la_ventana_o_algo_no_va() -> None:
+    class Cambia(Calculadora):
+        async def click(self, view: View, move: Move) -> str:
+            self.titulo = "Otra"
+            return await super().click(view, move)
+
+    class Tanda(Guion):
+        async def next(self, goal: str, view: View, past: list[Past], note: str) -> list[Move]:
+            self.notas.append(note)
+            return pulsa("Cinco", "Más", "Uno") if len(self.notas) == 1 else [Move("imposible")]
+
+    pc, llm = Cambia(), Tanda(Move("hecho"))
+    await hace(pc, llm)
+    assert pc.pulsado == ["Cinco"] and "Otra" in llm.notas[1]
+    pc2 = Calculadora()
+    await hace(pc2, Tanda(Move("hecho")))
+    assert pc2.pulsado == ["Cinco", "Más", "Uno"]
+
+
+async def test_en_una_tanda_cada_paso_pasa_por_las_reglas() -> None:
+    class Tanda(Guion):
+        async def next(self, goal: str, view: View, past: list[Past], note: str) -> list[Move]:
+            return pulsa("Cinco", "Enviar", "Uno")
+
+    pc = Calculadora()
+    pc.extra = (Control(90, "Enviar"),)
+    out = await hace(pc, Tanda(Move("hecho")))
+    assert not out.done and pc.pulsado == ["Cinco"]
+
+
+async def test_se_teclea_en_lo_que_tiene_el_foco_y_mirar_no_es_para_siempre() -> None:
+    pc = Calculadora()
+    await hace(pc, Guion(Move("escribe", "", "5+5"), Move("hecho")))
+    assert pc.pulsado == ["escribe 5+5"]
+    out = await hace(Calculadora(), Guion(Move("mira")))
+    assert not out.done and "mirando sin avanzar" in out.message
 
 
 def test_lo_que_se_ve_va_como_datos_y_una_contrasena_no_va() -> None:
@@ -257,12 +308,12 @@ async def test_senalar_y_comprobar_no_se_fian_de_cualquier_cosa() -> None:
     for dice, point in (('{"x": 500, "y": 250}', (0.5, 0.25)), ('{"x": 5000, "y": 1}', None), ("nada", None)):
         assert await brain.point(view, "x") == point
     for dice, ok in (
-        ('{"veo":"x","conseguido":true}', True),
-        ('{"conseguido":"true"}', False),
+        ('{"a_veo":"x","b_estado":"conseguido"}', True),
+        ('{"b_estado":"falta algo"}', False),
         ("sí", False),
         ("[]", False),
     ):
-        assert await brain.check("g", view, "ya") is ok
+        assert (await brain.check("g", view, "ya") is not None) is ok
 
 
 @pytest.mark.parametrize(
@@ -329,3 +380,17 @@ def test_ventanas_que_ni_se_miran(titulo: str, exe: str, cerrada: bool) -> None:
     from hands.system.windows import Win
 
     assert private(Win(1, 1, titulo, f"C:/x/{exe}" if exe else "")) is cerrada or exe in CONSOLES
+
+
+async def test_lo_evidente_lo_traduce_el_codigo() -> None:
+    pc = Calculadora()
+    await hace(
+        pc, Guion(Move("tecla", text="Cinco"), Move("escribe", "Más", "5+5"), Move("escribe", "Uno"), Move("hecho"))
+    )
+    assert pc.pulsado == ["Cinco", "escribe 5+5", "Uno"]
+
+
+async def test_si_dice_imposible_pero_se_ve_conseguido_es_que_si() -> None:
+    assert (await hace(Calculadora(), Guion(*pulsa("Cinco"), Move("imposible", text="muestra 5")))).done
+    assert not (await hace(Calculadora(), Guion(*pulsa("Cinco"), Move("imposible", text="no"), ve=False))).done
+    assert not (await hace(Calculadora(), Guion(Move("imposible", text="no")))).done
