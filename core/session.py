@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import unicodedata
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
@@ -19,6 +20,9 @@ from core.trust.identity import Channel
 
 log = logging.getLogger(__name__)
 
+CLOSING = ("apps.close", "apps.force_close")
+MAX_SHOWN = 300
+HIDDEN = frozenset("\u115f\u1160\u3164\uffa0\u2800\u180e\u00ad")
 SALIR = frozenset({"salir", "exit", "quit"})
 PARAR = "/parar"
 PARAR_ALIAS = frozenset({PARAR, "/para"})  # "/para" es el mismo botón: se escribe a menudo
@@ -27,15 +31,32 @@ AFIRMA = frozenset({"s", "si", "sí", "y", "yes"})
 RELEASE_TIMEOUT_SECONDS = 5.0
 
 
+def visible(value: object) -> str:
+    """Un valor para enseñarlo antes de aprobarlo: lo que no se ve se marca, y lo larguísimo se dice cuánto es."""
+    text = str(value)
+
+    def shown(c: str) -> str:
+        hidden = unicodedata.category(c) in ("Mn", "Me", "Cf", "Cc", "Co", "Cs", "Zl", "Zp") or c in HIDDEN
+        return "▯" if hidden else c
+
+    cut = text if len(text) <= MAX_SHOWN else f"{text[:MAX_SHOWN]}… ({len(text)} caracteres en total)"
+    return "".join(shown(c) for c in unicodedata.normalize("NFC", cut))
+
+
 def confirmation_text(tool: str, args: dict[str, Any]) -> str:
-    """La pregunta de la ⚠: qué se va a hacer y sobre qué app y ventanas reales, nunca un id interno."""
+    """La pregunta de la ⚠: qué se va a hacer y con qué, entero. Solo al cerrar una app se enseñan la app y sus ventanas
+    reales en vez de los argumentos, porque ahí los ha puesto el código."""
     label = TOOL_LABELS.get(tool, tool)
-    if args.get("app"):
-        ventanas = f" — ventanas: {args['ventanas']}" if args.get("ventanas") else ""
-        motivo = f" ({args['motivo']})" if args.get("motivo") else ""
-        return f"¿Confirmas {label}: {args['app']}{ventanas}{motivo}?"
-    shown = {k: v for k, v in args.items() if k != "id"}
-    return f"Confirmar {tool}({shown})?"
+    if args.get("app") and tool in CLOSING:
+        ventanas = f" — ventanas: {visible(args['ventanas'])}" if args.get("ventanas") else ""
+        motivo = f" ({visible(args['motivo'])})" if args.get("motivo") else ""
+        return f"¿Confirmas {label}: {visible(args['app'])}{ventanas}{motivo}?"
+    shown = ", ".join(
+        f"{visible(k)}: {visible(v)}"
+        for k, v in args.items()
+        if v not in ("", None) and (k != "id" or tool not in CLOSING)
+    )
+    return f"Confirmar {label} ({tool}): {shown or 'sin datos'}."
 
 
 class Unattended(str):
