@@ -200,9 +200,15 @@ LABEL_BY_PREFIX = {"browser": "el navegador", "media": "el control multimedia", 
 SEARCH_TOOL = "apps.search"  # la que se fuerza si el modelo contesta a una orden sin haber mirado nada
 SITE_SEARCH_TOOL, WEB_OPEN_TOOL, MEDIA_SESSIONS_TOOL = "web.site_search", "web.open", "media.sessions"
 OPEN_APPS_TOOL = "apps.abiertas"
+NOT_APPROVED = "DENEGADO: no se ha aprobado"  # lo dice el núcleo de seguridad
+SNAPSHOT_TOOL = "browser.snapshot"
 FILE_SEARCH_TOOL, FILE_OPEN_TOOL, FILE_READ_TOOL, UI_TREE_TOOL = "files.search", "files.open", "files.read", "ui.tree"
 OPENING_TOOLS = ("apps.open", "apps.launch")
 FOREIGN_TEXT = (FILE_READ_TOOL, "clipboard.read", UI_TREE_TOOL, "ui.click", "ui.type")
+_ON_PAGE = re.compile(
+    r"\b(?:primer|primero|primera|segundo|segunda|tercer|tercero|tercera|ultimo|ultima|first|second|third|last) "
+    r"(?:video|resultado|enlace|articulo|producto|elemento|link|result|item)\b"
+)
 WINDOW_VERBS = {"minimiz": "minimizar", "maximiz": "maximizar", "restaur": "restaurar", "enfoc": "enfocar"}
 _LINK = re.compile(r'^\s*\[e\d+\] link "([^"]{8,})"', re.MULTILINE)
 CLOSING_TOOLS = frozenset({"apps.close", "apps.force_close"})
@@ -757,6 +763,8 @@ def _grounded(answer: str, steps: list[Step], request: str | None = None, *, cit
 
 
 def _stop_message(output: str) -> str | None:
+    if output.startswith(NOT_APPROVED):
+        return f"No lo he hecho: {output.removeprefix('DENEGADO: ')}"
     data = _json_dict(output)
     if data and data.get("parar") is True:
         return str(data.get("mensaje", "Me paro aquí."))
@@ -1321,6 +1329,11 @@ class Agent:
         """Tras un turno del planificador: si se está enseñando, se graba; si salió bien entero, queda como candidata."""
         if self._recipes is None:
             return
+        if getattr(self._backend, "outgoing", False):
+            # Salió algo del PC con contenido de fuera ya leído: no queda guardado, que luego se repetiría en limpio.
+            if self._teaching is not None:
+                self._teaching_failed.append(request)
+            return
         if self._intent.refers_only(request):
             return  # «ciérralo»: lo que hizo depende de la conversación, la frase sola no dice qué
         if self._teaching is not None:
@@ -1528,8 +1541,17 @@ class Agent:
         no hace falta mirar antes qué hay abierto. Solo propone: la llamada nueva pasa por `_execute` como cualquiera."""
         name = to_mcp.get(call.name)
         wire = {mcp: w for w, mcp in to_mcp.items()}
-        if name not in (OPEN_APPS_TOOL, FILE_OPEN_TOOL, *OPENING_TOOLS) or self._intent.is_compound(request):
+        if name not in (OPEN_APPS_TOOL, FILE_OPEN_TOOL, *OPENING_TOOLS, SEARCH_TOOL) or self._intent.is_compound(
+            request
+        ):
             return call
+        if (
+            name in (*OPENING_TOOLS, SEARCH_TOOL)
+            and self._intent.in_web
+            and SNAPSHOT_TOOL in wire
+            and _ON_PAGE.search(normalize(request))
+        ):
+            return ToolCall(wire[SNAPSHOT_TOOL], {})  # «abre el primer vídeo» con una web delante: está en la página
         reading = None if self._intent.in_web else self._intent.reads(request)
         if reading is not None and reading[0] == "archivo":
             if name == FILE_OPEN_TOOL and FILE_READ_TOOL in wire:
@@ -1698,6 +1720,7 @@ class Agent:
                 output = await self._call(name, {**sent, HUMAN_FLAG: True})
         except Exception as exc:  # noqa: BLE001
             return Step(name, arguments, f"ERROR: {type(exc).__name__}: {exc}", False)
+        arguments = {**arguments, **getattr(self._backend, "own", {})}  # lo que de verdad se envió
         self._intent.observe(name, arguments, output)
         self._count_use(name, arguments, output)
         return Step(name, arguments, output, _salio_bien(output), asked)

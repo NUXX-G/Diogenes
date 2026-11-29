@@ -13,10 +13,12 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
+from keyring.errors import KeyringError
 
 from core import instant
 from core.agent import PANIC_TOOL, TOOL_LABELS, Agent, Step
 from core.app import Hands, Presence
+from core.gate import Gate, GuardedTools, is_security_command, split_command
 from core.hotkey import HotkeyListener, load_combo
 from core.llm.base import LLMError
 from core.llm.catalog import Models
@@ -27,6 +29,7 @@ from core.recipes import RecipeStore
 from core.reminders import Reminders
 from core.session import Session
 from core.toolsets import ToolSelector
+from core.trust.policy import PolicyError
 
 hands = Hands()
 
@@ -130,8 +133,24 @@ async def amain(*, voice: bool = False, overlay: bool = False, console: bool = T
                 file=sys.stderr,
             )
             return 1
+        try:
+            gate = Gate.load(db.parent, lambda question: session.ask_code(question))
+        except (PolicyError, OSError, RuntimeError, KeyringError) as exc:
+            print(f"El núcleo de seguridad no arranca, así que yo tampoco: {exc}", file=sys.stderr)
+            return 2
+
+        async def private(line: str) -> str | None:
+            word, rest = split_command(line)
+            return await gate.unlock(rest) if word == "/desbloquear" else gate.command(line)
+
         session = Session(
             print,
+            on_turn=gate.begin,
+            on_reset=gate.clear,
+            on_panic=gate.panic,
+            private=private,
+            is_private=is_security_command,
+            console=console,
             on_answer=presence.say,
             on_state=presence.state,
             release=lambda: tools.call(PANIC_TOOL, {}),
@@ -146,7 +165,7 @@ async def amain(*, voice: bool = False, overlay: bool = False, console: bool = T
 
         agent = Agent(
             llm,
-            tools,
+            GuardedTools(tools, gate),
             confirm=session.confirm,
             on_step=show_step,
             toolset=ToolSelector.load(os.environ.get("DIOGENES_HERRAMIENTAS", "todas")),
@@ -170,6 +189,9 @@ async def amain(*, voice: bool = False, overlay: bool = False, console: bool = T
         else:
             print(f"AVISO: no he podido registrar {combo} (¿lo usa otro programa?). Para cancelar, escribe /parar.")
         print("Modelos: /modelo · /modelo <nombre>")
+        print("Seguridad: /factor · /bloquear · /desbloquear <código> · /politicas · /auditoria")
+        for warning in gate.warnings():
+            print(warning)
         preload = asyncio.create_task(_preload(agent) if llm.warmable else asyncio.sleep(0))
         await presence.start(session)
 

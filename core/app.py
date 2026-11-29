@@ -123,7 +123,7 @@ class Presence:
             if verdict is False or (verdict is True and pressed):
                 self._session.answer(verdict)
             return
-        self._session.submit(text)
+        self._session.submit(text, spoken=True)
 
     def _seen(self, event: dict[str, Any]) -> None:
         if self._session is None:
@@ -131,10 +131,12 @@ class Presence:
         kind = event.get("ev")
         if kind == "texto":
             text = str(event.get("texto", ""))
-            self._write(f"> {text}")
             if text.lower() in ("/parar", "/para"):
                 self.panic()
+            elif self._session.only_console(text):
+                self._write("Eso se escribe en la consola.")
             else:
+                self._write(f"> {text}")
                 self._session.submit(text)
         elif kind == "respuesta":
             self._session.answer(event.get("si") is True)

@@ -22,6 +22,16 @@ MAX_DEPTH = 14
 NEVER = frozenset(
     [
         "regedit.exe",
+        "explorer.exe",
+        "chrome.exe",
+        "msedge.exe",
+        "firefox.exe",
+        "brave.exe",
+        "opera.exe",
+        "vivaldi.exe",
+        "code.exe",
+        "idea64.exe",
+        "pycharm64.exe",
         "mmc.exe",
         "powershell_ise.exe",
         "wt.exe",
@@ -196,6 +206,8 @@ class UiaService:
                 "objetivo": f"«{element.name}» en {win.title}",
                 "motivo": "parece que no se puede deshacer",
             }
+        if getattr(element.handle, "Name", element.name)[:100] != element.name:
+            return {"ok": False, "mensaje": "Ese elemento ha cambiado desde que lo leí: lee la ventana otra vez."}
         before = [(e.role, e.name, e.value) for e in self._seen.values()]
         self._api().press(element)
         try:
@@ -215,5 +227,7 @@ class UiaService:
         win, element = found
         if element.role not in ("textbox", "combobox"):
             return {"ok": False, "mensaje": f"En «{element.name}» no se escribe."}
+        if not text.isprintable():  # un salto de línea es pulsar Intro
+            return {"ok": False, "mensaje": "Solo escribo una línea de texto, sin saltos ni teclas."}
         self._api().write(element, text)
         return {**self._read(win), "mensaje": f"He escrito en «{element.name or win.title}». Escribir no es enviar."}
