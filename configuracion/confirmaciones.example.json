@@ -55,6 +55,7 @@
       "ui.type": {"verbos": ["usar", "abrir", "buscar"], "objetivo": "app"},
       "web.open": {"verbos": ["abrir", "navegar"], "objetivo": "url"},
       "browser.open": {"verbos": ["abrir", "navegar"], "objetivo": "url"},
+      "web.pick": {"verbos": ["buscar", "abrir", "navegar"], "objetivo": "sitio"},
       "web.site_search": {"verbos": ["buscar", "abrir", "navegar"], "objetivo": "sitio"}
     },
     "bloqueadas_al_cerrar": ["apps.launch", "apps.open"],

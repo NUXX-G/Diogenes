@@ -59,3 +59,7 @@ class Child:
             with contextlib.suppress(ProcessLookupError):
                 self._process.kill()
             await self._process.wait()
+        if self._process is not None:  # en Windows, las tuberías sin cerrar sueltan avisos al salir
+            transport = getattr(self._process, "_transport", None)
+            if transport is not None:
+                transport.close()

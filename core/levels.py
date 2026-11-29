@@ -36,7 +36,7 @@ _TALK = re.compile(
 _POINTS_AT_PC = re.compile(
     r"\b(?:esta|este|esto|esa|ese|eso|aqui|ahi|pantalla|pagina|ventana|pestana|web|abierto|abierta|abiertos|abiertas|"
     r"sonando|suena|portapapeles|archivo|archivos|carpeta|descargas|escritorio|this|screen|page|window|playing|"
-    r"clipboard|file|folder)\b|\ben (?:el|la|mi) \w+\b"
+    r"clipboard|file|folder|resultado|resultados|video|videos|producto|productos|articulo|canal|precio|result)\b|\ben (?:el|la|mi) \w+\b"
 )
 _HARD = re.compile(
     r"\b(?:mas (?:visto|vista|barato|barata|reciente|nuevo|nueva|caro|popular|valorado|votado)|ultimo|ultima|mejor|"
@@ -55,7 +55,7 @@ def classify(text: str, gate: IntentGate, *, media: bool = False) -> Need:
     words = normalize(text)
     if _SMALL_TALK.fullmatch(words):
         return Need(PEQUENO, talk=True)
-    looks_at_pc = media or gate.in_web or gate.asking_state(text) or _POINTS_AT_PC.search(words)
+    looks_at_pc = media or gate.asking_state(text) or _POINTS_AT_PC.search(words)
     if _TALK.fullmatch(words) and not looks_at_pc and gate.site_request(text) is None:
         return Need(GRANDE, talk=True)
     if (gate.in_web and not media) or gate.is_compound(text) or _HARD.search(words):

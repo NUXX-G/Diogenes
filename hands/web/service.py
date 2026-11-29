@@ -87,7 +87,9 @@ class WebService:
         opener: Opener = open_in_browser,
         strategies: Sequence[SearchStrategy] | None = None,
         browser: BrowserService | None = None,
+        own_browser: bool = False,
     ) -> None:
+        self._own = own_browser  # abrir una web va al navegador del usuario, con sus cuentas
         self._store = store
         self._fetch = fetch
         self._open = opener
@@ -127,6 +129,9 @@ class WebService:
     async def open(self, url: str) -> dict[str, Any]:
         if not _is_http_url(url):
             return {"ok": False, "mensaje": "Solo se abren URLs http o https."}
+        if self._own:
+            self._open(url)
+            return {"ok": True, "mensaje": f"Abierto {url} en tu navegador", "abierto_en": SYSTEM_BROWSER}
         where, warning = await self._show(url)
         result = {"ok": True, "mensaje": f"Abierto {url} en el {where}", "url": url, "abierto_en": where}
         return _with_warning({**result, **self._seen}, warning)

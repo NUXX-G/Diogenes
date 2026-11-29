@@ -22,6 +22,7 @@
     "energia.cancelar": "LIBRE",
     "web.open": {"nivel": "LIBRE", "sensibles": {"url": "url"}, "salida": "externa"},
     "web.site_search": {"nivel": "LIBRE", "sensibles": {"sitio": "url", "consulta": "texto_fuera"}, "salida": "externa"},
+    "web.pick": {"nivel": "LIBRE", "sensibles": {"sitio": "url", "consulta": "texto_fuera"}, "salida": "externa"},
     "browser.open": {"nivel": "LIBRE", "sensibles": {"url": "url"}, "salida": "externa"},
     "browser.snapshot": {"nivel": "LIBRE", "salida": "externa"},
     "browser.click": {"nivel": "LIBRE", "salida": "externa"},

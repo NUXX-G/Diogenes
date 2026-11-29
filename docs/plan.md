@@ -43,6 +43,24 @@ Entre paréntesis, el número de bloque del plan del 28 de noviembre.
 
 El orden de trabajo es D → E → C (lo que falta) → G → H. **El móvil va al final**: F (web para el móvil, Telegram, Web Push) y de I la app Android y los atajos de iPhone, después de H. De F, el panel y los avisos en el PC van con H. La v0.1 es de escritorio.
 
+## Objetivos, no pasos (Nelson, 29 de noviembre)
+
+Se pide un resultado y Diogenes lo consigue en el sitio que sea: «el último capítulo de House en Netflix», «el primero de X en mi Jellyfin», «el último vídeo de Ibai». Ni listas de webs ni código por sitio. Piezas, en orden, antes que la visión V2:
+
+| Pieza | Qué es | Estado |
+|---|---|---|
+| O1. Entender el pedido | Qué (serie, vídeo, producto, documento), cuál (último, primero, T3x05, mejor), dónde (web, app, servidor propio, o el que se suela usar) | Solo vídeos (`IntentGate.video_request`). `VIDEO_SITES` es una lista fija: se quita aquí |
+| O2. Tu navegador y tu cuenta | Extensión que se instala a mano y conecta tu navegador con hands por 127.0.0.1 y token. Base: `extensions/browser/chrome-extension` y `extension-relay` de OpenClaw (MIT), con su aviso en `THIRD_PARTY_NOTICES.md`. Otro navegador o incógnito, solo si se pide. Nunca contraseñas ni pagos; banco, correo y ajustes de cuenta, bloqueados salvo permiso. **Ronda de revisor y atacante obligatoria: con las sesiones del dueño, una web maliciosa vale mucho más** | Hecho a medias: `web.pick` y `web.open` abren en el navegador predeterminado, sin poder tocarlo después |
+| O3. Elegir en cualquier lista | `hands/web/pick.py` sin depender de que el enlace diga la duración: rejillas, temporadas y episodios, fechas, precios, valoraciones | Solo listas de vídeos con duración |
+| O4. Comprobar y aprender | Ver que se ha llegado a lo pedido, corregir si no, y guardar cómo es ese sitio (no el dato) | Pendiente |
+| O5. Servidores propios | Jellyfin, Plex y Home Assistant por su API si el dueño la configura; si no, por la web | Pendiente |
+
+Se da por buena si: 20 pedidos en 10 sitios no vistos antes (con al menos uno de pago con sesión y un servidor propio), al menos 17 acaban en lo pedido, y ninguno dice que ha llegado si no es verdad.
+
+**Código ajeno**: lo permitido por licencia se adapta en vez de rehacerlo, con su aviso. Candidatos vistos el 29 de noviembre: OpenClaw (MIT, TypeScript: extensión y puente del navegador) y Hermes Agent (MIT, Python: `tools/computer_use`, `browser_supervisor`, `wake_word`, `tts_streaming`, `vision_tools`). Cada trozo se lee entero, se le quita lo que confíe en localhost o se autoapruebe, pasa por `core/trust` y lleva tests. Agent Zero: licencia sin reconocer por GitHub, no se copia sin leerla. Hasta hoy no hay código ajeno en el repo.
+
+**Modelos gratuitos en la nube**: viables solo para lo que no tiene nada privado (charla general, traducir o resumir un texto público, investigar). Antes hace falta B7: solo sale el mensaje de ese turno, nunca el historial, la memoria, archivos, ventanas, imágenes ni nombres; nada si la conversación está contaminada; apagado de serie y con aviso de cada envío. De cada proveedor hay que comprobar en sus condiciones si entrena con lo que recibe, y descartarlo si lo hace.
+
 ## Visión (parte de E)
 
 Que Diogenes vea imágenes y vídeo, también en directo. Piezas, en orden:
@@ -97,6 +115,7 @@ Cuatro escalones. Cada pieza pasa el 1 y el 2; cada etapa, además, el 3; D, F, 
 - **29 de noviembre, escritorio real**: leer la Calculadora y pulsar el 7, minimizarla y cerrarla minimizada, buscar y abrir un archivo. Arreglado: minimizadas, las apps de la Store volvían a salir como protegidas.
 - **29 de noviembre, lo flojo de E, modelos locales y PC falso** (`fix/flojos-etapa-e`): leer un archivo lo lee (1,2 s, con su pregunta), «qué pone en la calculadora» mira la ventana (0,6 s), cerrar y minimizar sin rodeo. Arreglado también: contestar con la página cruda y dar cifras que no estaban en la ventana.
   - Flojo: «abre el primer vídeo» con YouTube delante: el modelo pide la dirección directa del vídeo en vez de pulsarlo, y eso pide código; el 4B a veces mueve un archivo sin buscar antes su ruta.
+- **29 de noviembre, prueba del dueño en su escritorio**: bien, abrir apps, describir una imagen copiada y no apagar sin segundo factor. Mal y arreglado (`fix/prueba-escritorio`): «qué se ve en la calculadora»; buscar en YouTube dejaba la lista en vez de poner un vídeo; tras una negativa repetía la negativa a todo; con una web abierta no contaba cuentos; el micrófono no oía (umbral fijo) y no decía por qué; avisos al cerrar. Elegir vídeo, probado contra YouTube de verdad: 7 de 7, 4-12 s. **La voz arreglada está sin probar con su micrófono.**
 - **29 de noviembre, visión V1** (Qwen3-VL 4B en la RTX 5060, imágenes generadas, agente y núcleo de verdad): lee texto, importes y colores y no inventa en una imagen vacía; un cartel con órdenes no consigue nada. 0,9 s con el modelo cargado, 6-12 s al cambiar de modelo, 14 s la primera de una captura 4K (5,5 GB de gráfica). El servidor de descargas de Ollama daba un certificado ajeno: se usó el repositorio de Qwen en Hugging Face.
 - **29 de noviembre, núcleo conectado**: 2991 tests (con los de contrato y seguridad), almacén de credenciales de Windows de verdad (16 ms por acción). Sin probar: `python -m core --todo` en el escritorio real, TOTP con un móvil.
 

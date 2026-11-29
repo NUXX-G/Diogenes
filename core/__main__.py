@@ -167,7 +167,7 @@ async def amain(*, voice: bool = False, overlay: bool = False, console: bool = T
             release=lambda: tools.call(PANIC_TOOL, {}),
             metrics=MetricsLog(Path("logs")),
             show_metrics=os.environ.get("DIOGENES_TIEMPOS", "1") != "0",
-            commands=(llm.command, reminders.command, memory.command, instant.answer),
+            commands=(presence.command, llm.command, reminders.command, memory.command, instant.answer),
         )
 
         def show_step(step: Step) -> None:
@@ -199,7 +199,7 @@ async def amain(*, voice: bool = False, overlay: bool = False, console: bool = T
             print(f"Botón del pánico: {combo} o /parar (también /para).")
         else:
             print(f"AVISO: no he podido registrar {combo} (¿lo usa otro programa?). Para cancelar, escribe /parar.")
-        print("Modelos: /modelo · /modelo <nombre>")
+        print("Modelos: /modelo · /modelo <nombre> · Micrófono: /microfono")
         print("Seguridad: /factor · /bloquear · /desbloquear <código> · /politicas · /auditoria")
         for warning in gate.warnings():
             print(warning)

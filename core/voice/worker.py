@@ -16,14 +16,13 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+from core.voice.listen import FAINT, Phrase, gain_for, usable
 from core.voice.text import after_wake_word, sentences, speakable
 
 RATE = 16000
 BLOCK = 1600  # 0,1 s
-SILENCE_SECONDS = 0.9
-MAX_SECONDS = 20
-WAIT_SECONDS = 6  # sin oír nada tras pulsar, se deja de escuchar
 VOICES = Path("data/voces")
+MICROPHONE = Path("data/microfono.txt")
 VOICE_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/es/es_ES/davefx/medium/es_ES-davefx-medium.onnx"
 
 
@@ -118,6 +117,46 @@ class Mouth:
                 self.speaking = False
 
 
+def microphones() -> list[tuple[int, str]]:
+    import sounddevice as sd
+
+    apis = [str(a["name"]) for a in sd.query_hostapis()]
+    rows = enumerate(sd.query_devices())
+    return usable([(i, str(d["name"]), int(d["max_input_channels"]), apis[int(d["hostapi"])]) for i, d in rows])
+
+
+def chosen_microphone() -> int | None:
+    """El que eligió el dueño, por su nombre (los números cambian al enchufar cosas); None, el de Windows."""
+    if not MICROPHONE.is_file():
+        return None
+    wanted = MICROPHONE.read_text(encoding="utf-8").strip()
+    return next((n for n, name in microphones() if name == wanted), None)
+
+
+def microphone_name() -> str:
+    import sounddevice as sd
+
+    try:
+        return str(sd.query_devices(chosen_microphone(), "input")["name"])
+    except Exception:  # noqa: BLE001
+        return "micrófono"
+
+
+def choose_microphone(which: str) -> str:
+    found = microphones()
+    if which == "0":
+        MICROPHONE.unlink(missing_ok=True)
+        return "Uso el micrófono predeterminado de Windows."
+    if which.isdigit() and 0 < int(which) <= len(found):
+        MICROPHONE.parent.mkdir(parents=True, exist_ok=True)
+        MICROPHONE.write_text(found[int(which) - 1][1], encoding="utf-8")
+        return f"Ahora escucho por «{found[int(which) - 1][1]}»."
+    now = chosen_microphone()
+    rows = [f"{'→' if n == now else ' '} {i}. {name}" for i, (n, name) in enumerate(found, 1)]
+    head = f"{'→' if now is None else ' '} 0. El predeterminado de Windows"
+    return "\n".join([head, *rows, "Elige con /microfono <número>."])
+
+
 class Recorder:
     """Corta el audio en frases por volumen. Ignora lo que oye mientras Diogenes habla, para no contestarse solo."""
 
@@ -125,6 +164,7 @@ class Recorder:
         self._ears, self._mouth, self._always = ears, mouth, always
         self._blocks: queue.Queue[Any] = queue.Queue(maxsize=600)
         self.pressed = threading.Event()
+        self.finish = threading.Event()
 
     def _callback(self, data: Any, _frames: int, _time: Any, _status: Any) -> None:
         if self._always or self.pressed.is_set():
@@ -141,7 +181,12 @@ class Recorder:
                 self.pressed.wait()
             try:
                 with sd.InputStream(
-                    samplerate=RATE, channels=1, dtype="float32", blocksize=BLOCK, callback=self._callback
+                    samplerate=RATE,
+                    channels=1,
+                    dtype="float32",
+                    blocksize=BLOCK,
+                    callback=self._callback,
+                    device=chosen_microphone(),
                 ):
                     self._phrase()
             except Exception as exc:  # noqa: BLE001  (se avisa y se sigue)
@@ -154,52 +199,49 @@ class Recorder:
 
         while not self._blocks.empty():
             self._blocks.get_nowait()
-        noise = 0.004
+        self.finish.clear()
         kept: list[Any] = []
-        before: list[Any] = []
-        quiet, started, waited = 0, False, time.monotonic()
-        announced = False
+        phrase = Phrase(False)
         while True:
-            if self.pressed.is_set() and not announced:
+            if self.pressed.is_set() and not phrase.pressed:
                 emit(ev="escuchando")
-                announced, waited = True, time.monotonic()
+                phrase, kept = Phrase(True), kept[-3:]
             try:
                 block = self._blocks.get(timeout=1)
             except queue.Empty:
-                block = np.zeros(BLOCK, dtype="float32")
-            if self._mouth.speaking:
-                kept, started = [], False
-                continue
-            level = float(np.sqrt(np.mean(block**2)))
-            loud = level > max(noise * 3, 0.008)
-            if not started:
-                noise = 0.95 * noise + 0.05 * level
-                before = [*before[-4:], block]
-                if loud:
-                    started, kept, quiet = True, list(before), 0
-                elif announced and time.monotonic() - waited > WAIT_SECONDS:
-                    self.pressed.clear()
-                    emit(ev="nada")
-                    return
+                block = np.zeros(BLOCK * 10, dtype="float32")
+                for _ in range(9):  # el micrófono no da nada: cuenta como silencio
+                    phrase.feed(0.0)
+            if self._mouth.speaking and not phrase.pressed:
+                kept, phrase = [], Phrase(False)
                 continue
             kept.append(block)
-            quiet = 0 if loud else quiet + 1
-            if quiet >= SILENCE_SECONDS * 10 or len(kept) >= MAX_SECONDS * 10:
+            state = phrase.feed(float(np.sqrt(np.mean(block**2))))
+            if not phrase.started and not phrase.pressed:
+                kept = kept[-5:]
+                continue
+            if self.finish.is_set():  # ha vuelto a pulsar: ya ha terminado de hablar
+                state = "fin" if phrase.peak > FAINT else "nada"
+            if state != "sigue":
                 break
         pressed = self.pressed.is_set()
         self.pressed.clear()
-        if len(kept) - quiet < 3:
+        self.finish.clear()
+        device = microphone_name()
+        if state == "nada":
             if pressed:
-                emit(ev="nada")
+                emit(ev="nada", texto=phrase.why_nothing(device))
             return
         if pressed:
             emit(ev="transcribiendo")
-        text = self._ears.text(np.concatenate(kept))
+        audio = np.concatenate(kept)
+        audio = audio * gain_for(float(np.max(np.abs(audio))))
+        text = self._ears.text(audio)
         order = text if pressed else after_wake_word(text)
         if order:
             emit(ev="texto", texto=unicodedata.normalize("NFC", order), pulsado=pressed)
         elif pressed:
-            emit(ev="nada")
+            emit(ev="nada", texto=phrase.why_nothing(device))
 
 
 def main() -> int:
@@ -219,7 +261,14 @@ def main() -> int:
         command = message.get("cmd")
         if command == "escucha":
             mouth.hush()
+            if recorder.pressed.is_set():
+                recorder.finish.set()
             recorder.pressed.set()
+        elif command == "microfono":
+            try:
+                emit(ev="aviso", texto=choose_microphone(str(message.get("cual", ""))))
+            except Exception as exc:  # noqa: BLE001
+                emit(ev="aviso", texto=f"No puedo mirar los micrófonos ({type(exc).__name__}).")
         elif command == "di":
             mouth.say(str(message.get("texto", "")))
         elif command == "calla":

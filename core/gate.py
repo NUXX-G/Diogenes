@@ -244,12 +244,8 @@ class Gate:
     def _refusal(self, outcome: Outcome) -> str:
         why = "; ".join(reason_text(r) for r in outcome.reasons)
         if outcome.code == "denegado":
-            hint = (
-                ""
-                if self.factors.totp(OWNER).configured
-                else " Hace falta segundo factor: ponlo con /factor. O empieza de cero con /nuevo."
-            )
-            return f"DENEGADO: no se ha aprobado ({why}).{hint}"
+            hint = "" if self.factors.totp(OWNER).configured else " Hace falta segundo factor: ponlo con /factor."
+            return f"DENEGADO: no se ha aprobado{f' ({why})' if why else ''}.{hint}"
         text = {
             "prohibido": "Eso no lo hago nunca",
             "bloqueado": "Estoy bloqueado: /desbloquear",

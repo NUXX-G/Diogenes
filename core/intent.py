@@ -70,10 +70,27 @@ WEB_ADDRESS = re.compile(
 )
 # Coletillas que no nombran nada: "ábrelo OTRA VEZ", "ciérralo DE NUEVO".
 REPEAT_WORDS = frozenset({"otra", "vez", "de", "nuevo", "ahora", "mismo", "ya", "tambien"})
+# «pon el último vídeo de X», «búscame un vídeo de X», «busca en youtube X»: un vídeo concreto, no una lista
+_WANTS = (
+    r"(?:(?:oye|diogenes|por favor|porfa) )*(?:quiero (?:ver|que pongas)|ponme|pon|reproduce|busca|buscame|abre|abreme|dame|"
+    r"muestrame|ensename|play|find|show me|open) (?:me )?"
+)
+_LAST_VIDEO = re.compile(
+    _WANTS + r"(?:el |the )?(?:ultimo|mas reciente|latest|last|newest) (?:video|videos)(?: que ha subido| que subio)? "
+    r"(?:(?:del canal )?de(?:l)? |from |by )?(?P<what>.+?)(?: en (?P<site>\S+))?"
+)
+_A_VIDEO = re.compile(
+    _WANTS + r"(?:en (?P<before>\S+) )?(?:un |una |algun |el |the |a )?(?P<size>corto |largo )?(?:video|videos)"
+    r"(?P<after> corto| largo)?(?: en (?P<mid>\S+))? (?:de |sobre |para |que explique |donde |about |on )?(?P<what>.+?)"
+    r"(?: en (?P<site>\S+))?"
+)
+_IN_SITE = re.compile(_WANTS + r"(?:en (?P<before>\S+) (?P<a>.+)|(?P<b>.+) en (?P<site>\S+))")
+_SUPERLATIVE = re.compile(r"\bmas (?:visto|vista|popular|votado|antiguo|viejo)\b|\bmost (?:viewed|popular)\b")
+VIDEO_SITES = ("youtube", "vimeo", "dailymotion", "twitch")  # solo para «en X …» sin decir «vídeo»
 # «lee X», «qué pone en X»: pide leer, no abrir
 _READS = re.compile(
-    r"(?:(?:oye|diogenes|puedes|por favor) )*(?:(?:lee|leeme|leer|read|read me) (?:(?:lo )?que (?:pone|dice|hay) en )?|"
-    r"(?:dime )?(?:lo )?que (?:pone|dice|marca|muestra|hay escrito) (?:en )?)(?P<what>.+)"
+    r"(?:(?:oye|diogenes|puedes|por favor) )*(?:(?:lee|leeme|leer|read|read me) (?:(?:lo )?que (?:pone|dice|hay|se ve) en )?|"
+    r"(?:dime )?(?:lo )?que (?:pone|dice|marca|muestra|hay escrito|se ve|ves|aparece|sale) (?:en )?)(?P<what>.+)"
 )
 _FILE = re.compile(
     r"(?:(?:el|la|mi|un|una|the|my) )?(?:archivo|fichero|documento|file|document)(?: de texto)?"
@@ -119,6 +136,8 @@ class IntentConfig:
                 tools.setdefault(name, tools["apps.launch"])
                 if "apps.launch" in blocked:
                     blocked.add(name)
+        if "web.site_search" in tools:  # un confirmaciones.json antiguo no la lista
+            tools.setdefault("web.pick", tools["web.site_search"])
         return cls(
             verbs={group: tuple(roots) for group, roots in data["verbos"].items()},
             tools=tools,
@@ -285,6 +304,23 @@ class IntentGate:
         asks = re.match(r"(?:oye |diogenes )*(?:que|quien|cuant|describe|dime|lee|de que|what|look)", words)
         wants_open = any(self.verb_root(w) in opening for w in words.split() if w not in ("dame", "quiero"))
         return bool(asks and _LOOKS.fullmatch(words)) and not wants_open
+
+    def video_request(self, user_text: str) -> dict[str, str] | None:
+        """El vídeo concreto que pide: {"consulta", "sitio", "criterio", "duracion"}; None si no pide uno (o es «el más visto»,
+        que se resuelve ordenando en la propia web)."""
+        words = normalize(user_text)
+        if self.is_compound(user_text) or _SUPERLATIVE.search(words) or self.looks(user_text):
+            return None
+        if found := _LAST_VIDEO.fullmatch(words):
+            return {"consulta": found["what"], "sitio": found["site"] or "", "criterio": "ultimo", "duracion": ""}
+        if found := _A_VIDEO.fullmatch(words):
+            size = (found["size"] or found["after"] or "").strip()
+            site = found["site"] or found["mid"] or found["before"] or ""
+            return {"consulta": found["what"], "sitio": site, "criterio": "mejor", "duracion": size}
+        if (found := _IN_SITE.fullmatch(words)) and (found["before"] or found["site"]) in VIDEO_SITES:
+            site = found["before"] or found["site"]
+            return {"consulta": found["a"] or found["b"], "sitio": site, "criterio": "mejor", "duracion": ""}
+        return None
 
     def image_named(self, user_text: str) -> str | None:
         """La imagen que nombra la pregunta («¿qué hay en la foto gato?» → «gato»); None si habla de lo copiado o de ninguna."""
@@ -457,6 +493,10 @@ class IntentGate:
             ok = verbs_ok and self._names_host(host)
             return Verdict(ok, url, "" if ok else f"{registrable(host)} no es una web que hayas pedido")
         site = str(args.get("sitio", ""))
+        if not site and tool == "web.pick":  # sin sitio, la web de vídeos de siempre: cuenta lo que se busca
+            words = [w for w in normalize(str(args.get("consulta", ""))).split() if w not in FILLERS]
+            ok = verbs_ok and bool(words) and all(w in self._mandate for w in words)
+            return Verdict(ok, str(args.get("consulta", "")), "" if ok else "ese vídeo no lo has pedido en tu mensaje")
         ok = verbs_ok and self._names_site(site)
         return Verdict(ok, site, "" if ok else "esa web no la has nombrado en tu mensaje")
 

@@ -74,6 +74,15 @@ class Presence:
         if self._voice is not None:
             self._voice.send(cmd="escucha")
 
+    def command(self, line: str) -> str | None:
+        word, *rest = line.split() or [""]
+        if word.lower() not in ("/microfono", "/micrófono"):
+            return None
+        if self._voice is None or not self._voice.alive:
+            return "La voz no está en marcha."
+        self._voice.send(cmd="microfono", cual=rest[0] if rest else "")
+        return "Un momento."
+
     def open_panel(self) -> None:
         if self._overlay is not None:
             self._overlay.send(cmd="mostrar")
@@ -105,6 +114,10 @@ class Presence:
             self.state("pensando", "…")
         elif kind == "nada":
             self.state("reposo", "")
+            if event.get("texto"):
+                self._write(f"🎤 {event['texto']}")
+        elif kind == "aviso":
+            self._write(str(event.get("texto", "")))
         elif kind in ("error", "fin"):
             self._write(f"AVISO de la voz: {event.get('texto', 'se ha cerrado')}")
         elif kind == "texto":

@@ -28,6 +28,7 @@ from hands.apps.models import AppEntry, normalize
 from hands.apps.policy import LaunchPolicy
 from hands.apps.usage import UsageReader
 from hands.auth import TokenAuthMiddleware
+from hands.browser.hidden import HiddenBrowser
 from hands.browser.rules import BrowserRules
 from hands.browser.service import BrowserService
 from hands.browser.session import DEFAULT_PORT, DEFAULT_PROFILE, BrowserSession
@@ -40,7 +41,8 @@ from hands.system.sessions import Sessions, WinrtBackend
 from hands.system.windows import Win, WinBackend
 from hands.uia.service import UiaBackend, UiaService
 from hands.web.fetch import HttpFetcher
-from hands.web.service import WebService
+from hands.web.pick import Picker
+from hands.web.service import WebService, open_in_browser
 from hands.web.store import TemplateStore
 from hands.web.strategies import BrowserSearchStrategy, OpenSearchStrategy
 
@@ -72,6 +74,7 @@ def build_server(
     launch_policy: LaunchPolicy | None = None,
     ready_timeout: float = READY_TIMEOUT_SECONDS,
     extras: Callable[[MCPServer, Audited], None] | None = None,
+    picker: Picker | None = None,
 ) -> MCPServer:
     server = MCPServer("hands-mcp")
     policy = launch_policy or LaunchPolicy.load()
@@ -449,6 +452,25 @@ def build_server(
                 "web.site_search", {"sitio": sitio, "consulta": consulta}, lambda: web.site_search(sitio, consulta)
             )
 
+    if picker is not None:
+
+        @server.tool(
+            name="web.pick",
+            description=(
+                "Busca en una web de vídeos y ABRE uno concreto: criterio = mejor (por tema, idioma, visitas y duración) o "
+                "ultimo (el más reciente del canal que se llama como 'consulta'). sitio vacío: la web de vídeos de siempre. "
+                "duracion = corto, largo o vacía."
+            ),
+        )
+        async def web_pick(
+            consulta: str, sitio: str = "", criterio: str = "mejor", duracion: str = ""
+        ) -> dict[str, Any]:
+            return await audited(
+                "web.pick",
+                {"sitio": sitio, "consulta": consulta, "criterio": criterio},
+                lambda: picker.pick(sitio, consulta, criterio, duracion),
+            )
+
     if browser is not None:
 
         @server.tool(
@@ -586,9 +608,17 @@ async def serve(index: AppIndex, token: str, port: int, actions: ActionLog, db_p
     web = WebService(
         TemplateStore(db_path),
         fetcher,
+        own_browser=os.environ.get("DIOGENES_NAVEGADOR", "mio") == "mio",
         strategies=[OpenSearchStrategy(fetcher), BrowserSearchStrategy(browser)],
         browser=browser,
     )
+    hidden = HiddenBrowser()
+    looking = WebService(
+        TemplateStore(db_path), fetcher, opener=lambda _url: None, strategies=[OpenSearchStrategy(fetcher)],
+        browser=BrowserService(hidden),
+    )  # fmt: skip
+    favourite = os.environ.get("DIOGENES_WEB_VIDEOS") or "youtube"
+    picker = Picker(looking, hidden, asyncio.sleep, favourite, open_in_browser)
     closer = _build_closer(session) if sys.platform == "win32" else None
     media = Media(WinKeySender()) if sys.platform == "win32" else None
     sessions = Sessions(WinrtBackend(), press_key=media.key) if media is not None else None
@@ -601,6 +631,7 @@ async def serve(index: AppIndex, token: str, port: int, actions: ActionLog, db_p
         media=media,
         sessions=sessions,
         extras=_extras(closer),
+        picker=picker,
         desktop_scan=lambda: desktop.scan(desktop.roots()),
         usage=UsageReader(db_path, float(os.environ.get("DIOGENES_USO_VIDA_MEDIA_DIAS", "14"))),
     )
@@ -613,6 +644,7 @@ async def serve(index: AppIndex, token: str, port: int, actions: ActionLog, db_p
         refresh.cancel()
         await fetcher.aclose()
         await session.aclose()
+        await hidden.release()
 
 
 def main() -> None:
