@@ -170,8 +170,6 @@ async def amain(*, voice: bool = False, overlay: bool = False, console: bool = T
             commands=(presence.command, llm.command, reminders.command, memory.command, instant.answer),
         )
 
-        gate.ask_yes = session.confirm
-
         def show_step(step: Step) -> None:
             print(format_step(step))
             presence.state("accion", f"{TOOL_LABELS.get(step.tool, step.tool)}".upper())

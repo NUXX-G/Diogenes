@@ -68,11 +68,16 @@ OPEN_BY_NAME = ("apps.open",)
 WEB_ADDRESS = re.compile(
     r"https?://\S+|\b(?:[\w-]+\.)+(?:com|es|org|net|io|tv|dev|app|edu|gob|info|eu|co|me)\b(?:/\S*)?", re.IGNORECASE
 )
-# «el juego que abriste hace nada», «lo que acabas de abrir»: la última app de la que se habla
+# «cierra el juego que abriste hace nada», «lo que acabas de abrir»: la última app de la que se habla. La frase entera: si
+# nombra algo («el Chrome que abrí antes»), eso es lo que hay que cerrar
+_OPENED_IT = (
+    r"(?:(?:me )?(?:abriste|abrimos|pusiste|lanzaste|has abierto|he abierto|has puesto|hemos abierto|abri)|"
+    r"acabas de (?:abrir|poner)|acabo de abrir)(?: hace nada| hace un momento| antes| ahora)?"
+)
 _THE_ONE = re.compile(
-    r"\b(?:que|lo que) (?:(?:me )?(?:abriste|abrio|abri|abrimos|pusiste|lanzaste|has abierto|he abierto|has puesto|hemos abierto)|"
-    r"acabas de (?:abrir|poner)|acabo de abrir|esta abierto ahora|you (?:just )?opened)\b|"
-    r"\b(?:ese|este|el|la|esa|esta) (?:juego|app|aplicacion|programa|ventana)\s*$|\bde antes\s*$"
+    r"(?:(?:oye|diogenes|por favor|porfa) )*(?:cierra|cierrame|cerrar|quita|close) "
+    rf"(?:(?:lo que|(?:el|la|ese|esa|este|esta) (?:juego|app|aplicacion|programa|ventana) que) {_OPENED_IT}|"
+    r"(?:el|la|ese|esa|este|esta) (?:juego|app|aplicacion|programa|ventana)(?: de antes)?|lo de antes)(?: por favor)?"
 )
 # Coletillas que no nombran nada: "ábrelo OTRA VEZ", "ciérralo DE NUEVO".
 REPEAT_WORDS = frozenset({"otra", "vez", "de", "nuevo", "ahora", "mismo", "ya", "tambien"})
@@ -323,7 +328,7 @@ class IntentGate:
         words = normalize(user_text)
         if self.is_compound(user_text) or _SUPERLATIVE.search(words) or self.looks(user_text):
             return None
-        if _NOT_A_VIDEO.search(words) and not _LAST_VIDEO.fullmatch(words):
+        if _NOT_A_VIDEO.search(words) and not (_LAST_VIDEO.fullmatch(words) and " del canal " in f" {words} "):
             return None
         if _MEDIA_FILE.search(user_text) or _FILE_NAME.search(user_text):
             return None
@@ -394,7 +399,7 @@ class IntentGate:
 
     def _has_reference(self, words: list[str]) -> bool:
         """¿Hay un pronombre ("eso", "la misma") o un verbo con pronombre pegado ("ciérralo", "ábrelo")?"""
-        if _THE_ONE.search(" ".join(words)):
+        if _THE_ONE.fullmatch(" ".join(words)):
             return True
         for word in words:
             if word in PRONOUNS:
@@ -477,7 +482,7 @@ class IntentGate:
     def close_target(self, text: str, *, whole: bool = False) -> str | None:
         """La app que el mensaje pide cerrar, sin el modo ("cierra a la fuerza el bloc de notas" → "bloc de notas")."""
         target = self.action_target(text)
-        if target is None or _THE_ONE.search(normalize(text)):
+        if target is None or _THE_ONE.fullmatch(normalize(text)):
             return None  # no nombra ninguna: es la de la que se habla
         cut: list[str] = []
         for w in target.split():
@@ -489,7 +494,7 @@ class IntentGate:
 
     def the_one(self, text: str) -> bool:
         """¿Habla de una app sin nombrarla («el juego que abriste hace nada»)?"""
-        return bool(_THE_ONE.search(normalize(text)))
+        return bool(_THE_ONE.fullmatch(normalize(text)))
 
     def referent_app(self) -> str | None:
         """La app de la que se habla ("ciérralo"), si la hay."""

@@ -176,7 +176,7 @@ def items(tree: str) -> list[Item]:
 
 def _same_kind(found: list[Item]) -> list[Item]:
     """Los enlaces con la forma de la mayoría («/watch», «/video»): uno suelto a «/logout» no es un resultado."""
-    shapes = [urlsplit(i.href).path.strip("/").split("/")[0] for i in found]
+    shapes = [re.sub(r"\d+", "#", urlsplit(i.href).path.strip("/").split("/")[0]) for i in found]
     common = max(set(shapes), key=shapes.count, default="")
     return [i for i, shape in zip(found, shapes, strict=True) if shape == common]
 
@@ -307,7 +307,9 @@ class Picker:
         if searched.get("ok") is not True:
             return searched
         page: Page = await self._provider.page()
-        here = registrable(host_of((await page.current())[0]))
+        here = registrable(host_of(str(searched.get("url") or (await page.current())[0])))
+        if registrable(host_of((await page.current())[0])) != here:
+            return {"ok": False, "mensaje": "La búsqueda ha acabado en otra web: lo dejo."}
         tree, found = await self._read(page, 3)
         if which == LATEST:
             link = channel_link(tree, query)
@@ -373,7 +375,7 @@ class Picker:
             finally:
                 if self._show is not None:  # el navegador sin ventana no se queda abierto
                     with contextlib.suppress(Exception):
-                        await asyncio.wait_for(getattr(self._provider, "rest", self._provider.release)(), 10)
+                        await asyncio.wait_for(self._provider.release(), 10)
 
     async def _go(self, page: Page, href: str, here: str) -> dict[str, Any] | None:
         url = urljoin((await page.current())[0], href)

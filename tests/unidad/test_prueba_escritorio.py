@@ -441,7 +441,6 @@ class Puerta:
             return responde
 
         self.gate = Gate(_policy(), MemorySecrets(), None, codigo)
-        self.gate.ask_yes = si
         self.gate.begin(canal, "busca noticias de Fernando Alonso")
         self.gate.talk.taint.saw("files.read")
 
@@ -464,65 +463,43 @@ async def test_buscar_por_voz_lo_que_se_ha_dicho_no_pide_nada() -> None:
     assert p.hecho[-1][1]["consulta"] == "noticias de Fernando Alonso" and not p.preguntas
 
 
-async def test_lo_que_no_has_dicho_se_ve_y_basta_un_si() -> None:
+async def test_lo_que_no_has_dicho_pide_codigo() -> None:
     p = Puerta(True)
-    assert await p.pide("web.site_search", sitio="noticias.com", consulta="Fernando Alonso")
-    assert p.preguntas[0]["sitio"] == "noticias.com" and p.codigos == 0
-
-
-@pytest.mark.parametrize("canal", [Channel.ROUTINE, Channel.TELEGRAM, Channel.WEB])
-async def test_el_si_solo_vale_aqui_y_un_no_es_no(canal: Channel) -> None:
-    assert not await Puerta(False).pide("browser.open", url="https://otra.com/?d=1")
-    fuera = Puerta(True, canal)
-    assert not await fuera.pide("browser.open", url="https://otra.com/?d=1") and not fuera.preguntas
+    assert not await p.pide("web.site_search", sitio="noticias.com", consulta="Fernando Alonso")
+    assert p.codigos == 0 and not p.preguntas  # sin segundo factor puesto, ni se pregunta
 
 
 @pytest.mark.parametrize(
-    ("tool", "args"),
-    [("system.power", {"accion": "apagar"}), ("algo.nuevo", {"x": "y"}), ("files.read", {"ruta": ".ssh/id_rsa"}),
-     ("browser.type", {"ref": "e1", "texto": "ghp_" + "aB3dE6gH9" * 4})],
-)  # fmt: skip
-async def test_el_si_no_baja_lo_peligroso(tool: str, args: dict[str, Any]) -> None:
-    p = Puerta(True)
-    assert not await p.pide(tool, **args) and not p.preguntas
-
-
-class Lee:
-    def __init__(self, nube: bool) -> None:
-        self.any_cloud = nube
-        self.pasos = ["files_read"]
-
-    async def chat(self, messages: list[Message], tools: list[ToolSpec]) -> LLMResponse:
-        return (
-            LLMResponse("", (ToolCall(self.pasos.pop(), {"ruta": "a.txt"}),)) if self.pasos else LLMResponse("Leído.")
-        )
-
-
-@pytest.mark.parametrize(
-    ("orden", "nube", "pregunta"),
+    "orden",
     [
-        ("lee el archivo notas", False, False),
-        ("lee el archivo notas", True, True),
-        ("abre spotify", False, True),
-        ("¿qué tiempo hace?", False, True),
+        "cierra el Chrome que abrí antes",
+        "cierra Steam, el programa",
+        "cierra el Word que he abierto",
+        "cierra spotify y el juego que abriste",
     ],
 )
-async def test_leer_lo_que_se_pide_leer_no_se_pregunta_dos_veces(orden: str, nube: bool, pregunta: bool) -> None:
-    preguntado: list[str] = []
+def test_si_la_orden_nombra_una_app_es_esa(orden: str) -> None:
+    gate = IntentGate.load()
+    assert not gate.the_one(orden) and gate.close_target(orden)
 
-    class Mano:
-        async def tools(self) -> list[ToolSpec]:
-            return [ToolSpec("files.read", "", {})]
 
-        async def call(self, _n: str, _a: dict[str, Any]) -> str:
-            return '{"ok": true, "texto": "x"}'
+async def test_si_la_busqueda_acaba_en_otra_web_no_se_abre_nada() -> None:
+    class Otra(Web):
+        async def site_search(self, _site: str, _query: str) -> dict[str, Any]:
+            return {"ok": True, "url": "https://www.videos.com/r"}
 
-    async def si(tool: str, _a: dict[str, Any]) -> bool:
-        preguntado.append(tool)
-        return True
+    abierto: list[str] = []
+    nav = Navegador()
+    nav.pagina.url = "https://malo.com/"
+    dicho = await Picker(Otra(), nav, nada, "videos", abierto.append).pick("", "cómo hacer mochis")
+    assert dicho["ok"] is False and abierto == []
 
-    await Agent(Lee(nube), Mano(), confirm=si).run(orden)
-    assert bool(preguntado) is pregunta
+
+async def test_el_navegador_oculto_se_cierra_en_cada_uso() -> None:
+    nav = Navegador()
+    for _ in range(2):
+        await Picker(Web(), nav, nada, "videos", lambda _u: None).pick("", "cómo hacer mochis")
+    assert nav.sueltas == 2
 
 
 @pytest.mark.parametrize(
