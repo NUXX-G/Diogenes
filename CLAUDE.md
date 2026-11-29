@@ -275,13 +275,14 @@ Ninguno de los dos sabe lo suficiente para revisar PR, así que la revisión la 
 - **CI** (`.github/workflows/ci.yml`): ruff y pytest en Windows, Ubuntu y macOS con Python 3.12 y 3.14; mypy, bandit, semgrep, pip-audit y traducciones; mutmut en el núcleo; fuzzing con Hypothesis; cargo clippy/test/audit y Gradle cuando existan. `main` está protegida: solo entra por PR con el trabajo `ci` en verde, también para administradores.
 - **Guardia** (`.github/workflows/guardia.yml` + `scripts/ci/protegidos.py`): corre con `pull_request_target`, o sea, con el workflow y el guion de `main`, y solo lee la PR como datos. Una PR es de tests protegidos, de CI, de dependencias (`pyproject.toml` y `uv.lock`, nada más) o de implementación, nunca una mezcla. Ninguna puede:
   - tocar `docker/` ni `docker-compose.yml`;
-  - cambiar `guardia.yml`, la cabecera o el trabajo final de `ci.yml`, ni `[tool.*]` de `pyproject.toml` (eso solo lo hace un dueño levantando la protección a mano);
+  - cambiar el juez (`.github/` y `scripts/ci/`) ni `[tool.*]` de `pyproject.toml`: eso solo lo hace un dueño levantando la protección a mano;
+  - meter instrucciones para agentes fuera de `CLAUDE.md` y `.claude/agents/` (otro `CLAUDE.md`, `AGENTS.md`…);
   - bajar `minimo` o `cobertura`, subir `max_lineas`, añadir dependencias al núcleo o sacarle algo;
   - cambiar, mover ni borrar un fichero protegido que ya esté en `main`: solo se añaden. Si uno está mal, lo corrige un dueño levantando la protección;
   - meter `conftest.py`, `os._exit`, binarios, enlaces, dependencias de fuera de PyPI o, en `core/` y `hands/`, supresiones de bandit o semgrep;
   - cambiar esta sección, si no es una PR de CI.
 - **Para fusionar**: cada veredicto cita el SHA revisado y se fusiona con `--match-head-commit <sha>`. Desde la fusión del bloque 1, `main` exige `ci` y `guardia`.
-- **Solo lectura**: los revisores y el atacante solo tienen Read, Grep y Glob; el verificador, además, WebFetch para leer la CI de GitHub por su cuenta. Ninguno tiene Bash. La sesión principal les deja el diff y el cuerpo de la PR en un fichero. Las definiciones se cargan al abrir la sesión.
+- **Solo lectura**: los revisores y el atacante solo tienen Read, Grep y Glob; el verificador, solo WebFetch, para leer la CI de GitHub por su cuenta sin ver nada de este PC. Ninguno tiene Bash. La sesión principal les deja el diff y el cuerpo de la PR en un fichero. Las definiciones se cargan al abrir la sesión.
 - **Riesgos aceptados por Nelson el 29 de noviembre de 2026** (solo estos tres; cualquier otro hallazgo cuenta):
   1. Cualquiera con permiso de escritura puede publicar un check llamado `ci` o `guardia` desde otra rama. Se cierra con una GitHub App propia cuyo check sea el obligatorio.
   2. El código de una PR corre en el mismo proceso que sus tests y puede falsear lo que informan. Se reduce con los revisores; no se cierra del todo.

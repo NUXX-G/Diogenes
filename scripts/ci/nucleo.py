@@ -1,6 +1,6 @@
 """El núcleo de seguridad es pequeño, aislado y está cubierto entero.
 
-Comprueba lo que exige `[tool.diogenes.mutacion]` en pyproject.toml: menos de `max_lineas` líneas, que solo importe la
+Comprueba lo que exige `[tool.diogenes.mutacion]` en pyproject.toml: `max_lineas` líneas como mucho, que solo importe la
 biblioteca estándar, a sí mismo y las `dependencias` listadas, y `cobertura` % de líneas y ramas con sus propios tests.
 
     python scripts/ci/nucleo.py

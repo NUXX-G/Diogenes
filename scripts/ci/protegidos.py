@@ -1,13 +1,14 @@
 """Guardia de las PR: qué no puede cambiar una PR y qué no puede mezclar. Solo lee el diff como datos, no ejecuta nada.
 
 Lo lanza `.github/workflows/guardia.yml` con `pull_request_target`, es decir, con el guion y el workflow de `main`: una PR
-no puede aflojar al juez que la evalúa. Hay tres clases de PR y no se mezclan:
+no puede aflojar al juez que la evalúa. Hay cuatro clases de PR y no se mezclan:
 
 - de tests protegidos: `tests/seguridad/`, `tests/contrato/`, `tests/fuzz/` y la configuración de pytest;
 - de CI: `.github/`, `scripts/ci/`, `.claude/agents/` y poco más;
+- de dependencias: `pyproject.toml` y `uv.lock`, nada más;
 - de implementación: todo lo demás.
 
-Además, en ninguna PR puede bajar la exigencia de `pyproject.toml` (mutación, cobertura, núcleo, excepciones de bandit), ni cambiar un test
+Además, en ninguna PR puede bajar la exigencia de `pyproject.toml` (mutación, cobertura, núcleo) ni `[tool.*]`, ni cambiar el juez, ni cambiar un test
 protegido que ya esté en main, ni entrar una dependencia que no venga de PyPI.
 
     python -I protegidos.py <base> <cabeza>
@@ -43,7 +44,7 @@ DEPENDENCY_FILES = ("pyproject.toml", "uv.lock")
 REVIEW_SECTION = "## Revisión sin humanos"
 # Nunca se versionan: resultados de mutación falsos, otra configuración de uv o un conftest que altere toda la sesión.
 NEVER = re.compile(
-    r"^(mutants/|\.hypothesis/|uv\.toml$)|(^|/)(conftest\.py|__pycache__/.*|[^/]+\.(egg-info|dist-info)/.*|pyproject\.toml/.*)$|^.+/pyproject\.toml$"
+    r"^(mutants/|\.hypothesis/|uv\.toml$)|(^|/)(conftest\.py|.+/claude\.md|claude\.local\.md|agents\.md|gemini\.md|__pycache__/.*|[^/]+\.(egg-info|dist-info)/.*|pyproject\.toml/.*)$|^.+/pyproject\.toml$"
     r"|^tests/(seguridad|contrato|fuzz)/.*\.(ini|toml|cfg)$|\.(pyc|pyo|pyi|pyw|so|pyd|dll|dylib|pth)$"
 )
 # El código Python vive en estas carpetas: un `hmac.py` o un `pyotp/` en la raíz suplantaría al de verdad.
@@ -63,12 +64,11 @@ PRODUCT_TRIPWIRES = re.compile(
     r"\b_?pytest\b|\bunittest\b|\bhypothesis\b|\bmutmut\b|\bcoverage\b|__path__|meta_path|path_hooks"
 )
 CORE_TRIPWIRES = re.compile(r"nosec|nosem|type:\s*ignore|noqa|mypy:|no_type_check|ruff:|fmt:\s*off", re.IGNORECASE)
-# Los únicos workflows y, en ci.yml, los únicos trabajos. Se exige la forma de bloque más simple de YAML, sin alias,
-# escapes ni mapas en línea: así un trabajo no puede hacerse pasar por la guardia.
+# El juez no cambia por PR: ni los workflows, ni los guiones de la CI. Si no, se aflojaría en una PR y se usaría en otra.
+ODD_PATH = re.compile(r"[\x00-\x1f\x7f\ufffd\\:]")
+MAY_BE_BINARY = re.compile(r"\.(png|webp|ico)$|^android/gradle/wrapper/gradle-wrapper\.jar$")
+JUDGE = re.compile(r"^(\.github/|scripts/ci/)")
 WORKFLOWS = (".github/workflows/ci.yml", ".github/workflows/guardia.yml")
-# Lo que puede llevar un trabajo. Sin `name`: su nombre es su clave. Todo lo demás va con seis espacios o más.
-JOB_KEYS = frozenset({"runs-on", "timeout-minutes", "strategy", "env", "steps", "needs", "if"})
-JOBS = frozenset({"python", "analisis", "mutacion", "fuzzing", "rust", "android", "ci"})
 # Secciones de pyproject que deciden qué se prueba: solo cambian en una PR de CI o de tests.
 FROZEN = (
     ("dependency-groups",),
@@ -149,6 +149,9 @@ def weaker(before: dict[str, Any], after: dict[str, Any], *, dependencies_pr: bo
     for name in sorted(old_tools.keys() | new_tools.keys()):
         if old_tools.get(name) != new_tools.get(name):
             problems.append(f"[tool.{name}] no cambia por PR")
+    for path in (("build-system",), ("project", "dynamic")):
+        if _section(before, path) != _section(after, path):
+            problems.append(f"[{'.'.join(path)}] no cambia por PR")
     if not dependencies_pr:
         for path in FROZEN:
             if _section(before, path) != _section(after, path):
@@ -180,7 +183,20 @@ def frozen_tests(paths: list[str], read: Read, base: str, head: str) -> list[str
     ]
 
 
+def frozen_judge(paths: list[str], read: Read, base: str, head: str) -> list[str]:
+    """Lo que juzga a las PR no se cambia con una PR: para eso un dueño levanta la protección a mano."""
+    found = []
+    for path in [p for p in paths if JUDGE.search(p.casefold())]:
+        if read(base, path) is not None:
+            found.append(f"{path} es parte del juez y no se cambia por PR")
+        elif path.startswith(".github/") and path not in WORKFLOWS:
+            found.append(f"{path}: solo se admiten {', '.join(WORKFLOWS)}")
+    return found
+
+
 def review_rules(text: str | None) -> str:
+    if (text or "").count(f"\n{REVIEW_SECTION}\n") != 1:
+        return ""
     _, _, rest = (text or "").partition(f"\n{REVIEW_SECTION}\n")
     return rest.split("\n## ", 1)[0]
 
@@ -255,45 +271,6 @@ def modules_of(commit: str) -> set[str]:
     return {m for n in names if n.endswith(".py") for m in declared(show(commit, n))}
 
 
-def _final_job(text: str) -> list[str]:
-    """El trabajo `ci`, que junta a los demás: tiene que ir el último."""
-    lines = text.rstrip().splitlines()
-    return lines[lines.index("  ci:") :] if "  ci:" in lines else []
-
-
-def workflow_problems(path: str, before: str | None, text: str | None) -> list[str]:
-    """`guardia.yml` y la cabecera de `ci.yml` (cuándo corre, permisos, entorno) no cambian por PR: para eso el dueño
-    tiene que levantar la protección a mano. De los trabajos se exige una forma fija."""
-    if path not in WORKFLOWS:
-        return [] if text is None else [f"{path}: solo se admiten {', '.join(WORKFLOWS)}"]
-    if text is None:
-        return [f"{path} desaparece"]
-    if path == WORKFLOWS[1] and before is not None and before != text:
-        return [f"{path} no se cambia por PR"]
-    lines = text.splitlines()
-    if lines.count("jobs:") != 1 or any(re.match(r"[^\s#]", line) for line in lines[lines.index("jobs:") + 1 :]):
-        return [f"{path} no tiene la forma esperada"]
-    start = lines.index("jobs:")
-    if before is not None and before.splitlines()[: start + 1] != lines[: start + 1]:
-        return [f"la cabecera de {path} no se cambia por PR"]
-    if before is not None and _final_job(before) != _final_job(text):
-        return [f"el trabajo final de {path} no se cambia por PR"]
-    expected = JOBS if path == WORKFLOWS[0] else frozenset({"guardia"})
-    found = []
-    inside = False  # ¿cuelga de una clave admitida del trabajo?
-    for line in lines[start + 1 :]:
-        body = line.lstrip(" ")
-        depth = len(line) - len(body)
-        if not body or body.startswith("#"):
-            continue
-        job = depth == 2 and body in {f"{name}:" for name in expected}
-        key = depth == 4 and body.split(":", 1)[0] in JOB_KEYS and "&" not in body and "*" not in body
-        if not (job or key or (depth >= 6 and inside and "\t" not in line)):
-            found.append(f"{path}: línea de trabajo no admitida: {body[:40]}")
-        inside = key or (inside and not job)
-    return found
-
-
 def judge(paths: list[str], read: Read, base: str, head: str) -> list[str]:
     """Los problemas de la PR. Lista vacía: vale."""
     problems = [m] if (m := mixture(paths)) else []
@@ -305,6 +282,10 @@ def judge(paths: list[str], read: Read, base: str, head: str) -> list[str]:
         for p in paths
         if p.endswith(".py") and not p.startswith(HOMES) and read(head, p) is not None
     ]
+    problems += [f"{p!r}: ruta no admitida" for p in paths if ODD_PATH.search(p)]
+    for path in [p for p in paths if not MAY_BE_BINARY.search(p)]:
+        if re.search("[\0\ufffd]", read(head, path) or ""):
+            problems.append(f"{path} es binario: no se puede revisar")
     problems += frozen_tests(paths, read, base, head)
     problems += [f"{p}: el stack de clase no se toca desde aquí" for p in paths if CLASS_STACK.search(p.casefold())]
     in_ci = any(kind(p) == "ci" for p in paths)
@@ -328,9 +309,7 @@ def judge(paths: list[str], read: Read, base: str, head: str) -> list[str]:
     problems += tripped(paths, read, base, head, core)
     if "uv.lock" in paths:
         problems += dependencies(read(head, "uv.lock"), {})
-    for path in paths:
-        if path.startswith(".github/"):
-            problems += workflow_problems(path, read(base, path), read(head, path))
+    problems += frozen_judge(paths, read, base, head)
     problems += [f"{c}.py suplantaría al núcleo" for c in core if read(head, f"{c}.py") is not None]
     return problems
 
