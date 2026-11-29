@@ -113,6 +113,11 @@ _FILE = re.compile(
     r"(?: llamado| que se llama)? (?P<name>.+)"
 )
 _FILE_NAME = re.compile(r"\w\.(?:txt|md|csv|log|json|srt|pdf|docx?|xlsx?|odt)\b", re.IGNORECASE)
+_FOLLOWS = re.compile(
+    r"\b(?:primer|primero|primera|segundo|segunda|tercer|tercero|tercera|ultimo resultado|siguiente|anterior|boton|enlace|"
+    r"pagina|web abierta|resultado|resultados|ahi|aqui|alli|tambien|ademas|entonces|sigue|continua|otra vez|de nuevo|"
+    r"has dicho|dijiste|leiste|has leido|viste|has visto|abriste|resumel[oa]s?|resumen de|that|there|result|page|again)\b"
+)
 IMAGE_WORDS = frozenset({"foto", "fotografia", "imagen", "captura", "photo", "picture", "image", "screenshot"})
 # «¿qué hay en la foto playa?», «describe la imagen X»: mirar una imagen, no abrirla
 _LOOKS = re.compile(
@@ -313,6 +318,28 @@ class IntentGate:
             if word in CHAINING and any(self._is_verb_word(w) for w in words[i + 1 :]):
                 return True
         return False
+
+    def looks_at_screen(self, user_text: str) -> bool:
+        """«¿qué ves en mi pantalla?», «¿qué hay en la pantalla?»"""
+        words = normalize(user_text)
+        return (
+            bool(re.search(r"\b(?:pantalla|monitor|screen)\b", words))
+            and bool(
+                re.search(r"\b(?:que|ves|ve|hay|mira|lee|describe|dime|sale|pone|what|see|look|read|describe)\b", words)
+            )
+            and not re.search(
+                r"\b(?:bloquea|apaga|enciende|brillo|completa|comparte|graba|captura de|lock|full)\b", words
+            )
+        )
+
+    def follows_up(self, user_text: str) -> bool:
+        """¿La orden habla de lo que se acaba de ver? («abre el segundo», «ciérralo», «sí», «pulsa el botón», «resúmelo»)."""
+        words = normalize(user_text).split()
+        if len(words) <= 2 or self._has_reference(words) or _FOLLOWS.search(" ".join(words)):
+            return True
+        return any(
+            w.endswith(("lo", "la", "los", "las")) and self._is_verb_word(w[:-2] if len(w) > 4 else w) for w in words
+        )
 
     def looks(self, user_text: str) -> bool:
         """¿Pregunta por lo que se ve en una imagen, sin pedir abrirla?"""

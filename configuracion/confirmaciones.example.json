@@ -51,6 +51,7 @@
     "apps.force_close": {"verbos": ["cerrar"], "objetivo": "app"},
       "window.control": {"verbos": ["usar", "abrir", "navegar"], "objetivo": "app"},
       "ui.tree": {"verbos": ["usar", "abrir", "buscar", "navegar", "mirar"], "objetivo": "app"},
+      "ui.press": {"verbos": ["usar", "abrir", "buscar", "navegar"], "objetivo": "app"},
       "ui.click": {"verbos": ["usar", "abrir", "buscar", "navegar"], "objetivo": "app"},
       "ui.type": {"verbos": ["usar", "abrir", "buscar"], "objetivo": "app"},
       "web.open": {"verbos": ["abrir", "navegar"], "objetivo": "url"},

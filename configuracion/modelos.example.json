@@ -1,13 +1,14 @@
 {
   "nube": false,
   "vision": "hf.co/Qwen/Qwen3-VL-4B-Instruct-GGUF:Q4_K_M",
-  "orden": ["mediano", "grande", "pequeno"],
+  "orden": ["unico", "mediano"],
   "niveles": {
-    "pequeno": ["pequeno", "mediano"],
-    "medio": ["mediano", "grande"],
-    "grande": ["grande", "mediano"]
+    "pequeno": ["unico"],
+    "medio": ["unico"],
+    "grande": ["unico"]
   },
   "modelos": {
+    "unico": { "tipo": "ollama", "modelo": "hf.co/Qwen/Qwen3-VL-4B-Instruct-GGUF:Q4_K_M" },
     "pequeno": { "tipo": "ollama", "modelo": "qwen3:1.7b", "contexto": 4096 },
     "mediano": { "tipo": "ollama" },
     "grande": { "tipo": "ollama", "modelo": "qwen3:8b", "vram_gb": 6 },

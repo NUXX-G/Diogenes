@@ -23,15 +23,15 @@ from core.llm.openai_compat import is_loopback
 from core.mcp_client import ToolBackend
 from hands.files import Files
 
-FILE_TOOL, CLIP_TOOL = "files.look", "clipboard.look"
+FILE_TOOL, CLIP_TOOL, SCREEN_TOOL = "files.look", "clipboard.look", "screen.look"
 MAX_BYTES = 20_000_000
 MAX_SIDE = 12_000
 PIXELS_PER_TOKEN = 1024  # 32 x 32; una pantalla 4K son unos 8100 tokens
 SPARE_TOKENS = 1500  # instrucciones, pregunta y respuesta
-CONTEXTS = (4096, 16384)  # cambiarlo recarga el modelo: solo dos tamaños
+CONTEXTS = (8192, 16384)  # cambiarlo recarga el modelo: solo dos tamaños
 MAX_ANSWER = 2000
 MAX_SEGMENTS = 2000  # un JPEG hostil puede traer millones
-KEEP_ALIVE = "2m"  # es grande: no se queda ocupando la gráfica que necesitan los demás
+KEEP_ALIVE = "30m"  # es el mismo modelo que piensa: se queda cargado
 MARK = VISION_MARK
 PROMPT = (
     "Describe lo que se ve en la imagen y contesta a la pregunta, en el idioma de la pregunta y en pocas frases. Copia el "
@@ -48,6 +48,11 @@ SPECS = (
     ToolSpec(
         CLIP_TOOL,
         "Mira la imagen que el usuario tiene copiada y dice qué se ve.",
+        {"type": "object", "properties": ASK, "required": ["pregunta"]},
+    ),
+    ToolSpec(
+        SCREEN_TOOL,
+        "Mira la ventana que el usuario tiene delante en la pantalla y dice qué se ve.",
         {"type": "object", "properties": ASK, "required": ["pregunta"]},
     ),
 )
@@ -151,6 +156,7 @@ class Eyes:
             "temperature": 0.1,
             "num_ctx": context_for(image_size(image) or (1, 1)) or CONTEXTS[-1],
             "num_predict": 400,
+            "num_thread": 6,
         }
         if self.cpu_only():
             options["num_gpu"] = 0
@@ -189,15 +195,21 @@ class VisionTools:
     """Las manos, más los ojos. Va por dentro de `GuardedTools`: el núcleo decide antes de que se abra nada."""
 
     def __init__(
-        self, backend: ToolBackend, eyes: Eyes | None, files: Files, clipboard: Callable[[], bytes | None]
+        self,
+        backend: ToolBackend,
+        eyes: Eyes | None,
+        files: Files,
+        clipboard: Callable[[], bytes | None],
+        screen: Callable[[], tuple[bytes | None, str]] = lambda: (None, "No puedo ver la pantalla."),
     ) -> None:
+        self._screen = screen
         self._backend, self._eyes, self._files, self._clipboard = backend, eyes, files, clipboard
 
     async def tools(self) -> list[ToolSpec]:
         return [*await self._backend.tools(), *(SPECS if self._eyes else ())]
 
     async def call(self, name: str, arguments: dict[str, Any]) -> str:
-        if name not in (FILE_TOOL, CLIP_TOOL):
+        if name not in (FILE_TOOL, CLIP_TOOL, SCREEN_TOOL):
             return await self._backend.call(name, arguments)
         return json.dumps(await self._look(name, arguments), ensure_ascii=False)
 
@@ -209,6 +221,10 @@ class VisionTools:
             if isinstance(found, dict):
                 return found
             data: bytes | None = found
+        elif name == SCREEN_TOOL:
+            data, said = await asyncio.to_thread(self._screen)
+            if data is None:
+                return {"ok": False, "mensaje": said}
         else:
             data = await asyncio.to_thread(self._clipboard)
         if not data:

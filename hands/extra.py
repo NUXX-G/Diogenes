@@ -74,6 +74,16 @@ def register(server: MCPServer, audited: Audited, desk: DeskService, uia: UiaSer
     async def ui_click(nombre: str, ref: str, confirmado: bool = False) -> dict[str, Any]:
         return await audited("ui.click", {"nombre": nombre, "ref": ref}, lambda: ui(uia.click, nombre, ref, confirmado))
 
+    @server.tool(
+        name="ui.press",
+        description=(
+            "Pulsa varios botones de la ventana de una app por su NOMBRE y en orden, en un solo paso. Para sumar 5 y 5 en la "
+            'calculadora: botones = ["Cinco", "Más", "Cinco", "Es igual a"].'
+        ),
+    )
+    async def ui_press(nombre: str, botones: list[str], confirmado: bool = False) -> dict[str, Any]:
+        return await audited("ui.press", {"nombre": nombre}, lambda: ui(uia.press, nombre, botones, confirmado))
+
     @server.tool(name="ui.type", description="Escribe un texto en un campo de la última lectura de esa ventana (u3).")
     async def ui_type(nombre: str, ref: str, texto: str) -> dict[str, Any]:
         return await audited("ui.type", {"nombre": nombre, "ref": ref}, lambda: ui(uia.write, nombre, ref, texto))

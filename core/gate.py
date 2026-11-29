@@ -161,6 +161,14 @@ class Gate:
         self._orders = [*self._orders[-19:], text]
         fresh.taint.order(text)
 
+    def fresh(self) -> None:
+        """Se ha olvidado lo leído en órdenes anteriores: ya no hay nada de fuera que pueda sugerir nada."""
+        order = self._orders[-1:]
+        self.talk.clear()
+        self._orders, self._found = list(order), set()
+        for text in order:
+            self.talk.taint.order(text)
+
     def clear(self) -> None:
         self.talk.clear()
         self._orders, self._found = [], set()
@@ -184,9 +192,17 @@ class Gate:
                         continue
                     args[name] = str(self._home / folder)
         action = args.get("accion")
+        here = self.talk.origin.local and not self.talk.taint.tainted
+        if tool == POWER_TOOL and action in POWER_ACTIONS and here and self._said_power(str(action)):
+            return POWER_TOOL, args
         if tool == POWER_TOOL and action in POWER_ACTIONS:
             return f"energia.{action}", args
         return tool, args
+
+    def _said_power(self, action: str) -> bool:
+        words = normalize(self._orders[-1] if self._orders else "").split()
+        roots = {"apagar": "apag", "reiniciar": "reinici", "suspender": "suspend", "cancelar": "cancel"}
+        return any(w.startswith(roots[action]) for w in words)
 
     def _said(self, arg: str, before: Any, value: Any) -> bool:
         """¿Sale este argumento de lo que pidió el usuario, aunque el código lo haya escrito de otra forma?"""
@@ -337,6 +353,9 @@ class GuardedTools:
     def own(self) -> dict[str, str]:
         """Los argumentos que se enviaron en vez de los del modelo en la última llamada."""
         return self._gate.own
+
+    def fresh(self) -> None:
+        self._gate.fresh()
 
     @property
     def outgoing(self) -> bool:

@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 BLOCKS_PER_SECOND = 10
-SILENCE = 8
+SILENCE = 6
 WAIT = 60
 LONGEST = 200
 CALIBRATE = 3
@@ -29,6 +29,9 @@ class Phrase:
     peak: float = 0.0
     floor: float = 0.0
     first: list[float] = field(default_factory=list)
+    voice: float = (
+        0.0  # a cuánto habla: con un micrófono que se sube solo, el silencio no baja hasta el ruido del principio
+    )
 
     def _threshold(self) -> float:
         return max(self.floor * LOUDER, 0.0012 if self.pressed else 0.006)
@@ -43,7 +46,9 @@ class Phrase:
             self.floor = min(min(self.first), 0.01)
         elif not self.started:
             self.floor = min(0.9 * self.floor + 0.1 * level, 0.02) if level < self._threshold() else self.floor
-        loud = level > self._threshold()
+        loud = level > self._threshold() and level > self.voice * 0.18
+        if loud:
+            self.voice = max(self.voice * 0.97, level)
         if loud:
             self.started, self.quiet = True, 0
             self.heard += 1

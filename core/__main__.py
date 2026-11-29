@@ -33,6 +33,7 @@ from core.trust.policy import PolicyError
 from core.vision import Eyes, VisionTools
 from hands.files import Files
 from hands.system.clipimage import read_image
+from hands.system.screen import capture as screen
 
 hands = Hands()
 
@@ -176,13 +177,14 @@ async def amain(*, voice: bool = False, overlay: bool = False, console: bool = T
 
         agent = Agent(
             llm,
-            GuardedTools(VisionTools(tools, eyes, Files(Path.home()), read_image), gate),
+            GuardedTools(VisionTools(tools, eyes, Files(Path.home()), read_image, screen), gate),
             confirm=session.confirm,
             on_step=show_step,
             toolset=ToolSelector.load(os.environ.get("DIOGENES_HERRAMIENTAS", "todas")),
             recipes=recipes,
             on_note=print,
             facts=memory.prompt,
+            autonomous=os.environ.get("DIOGENES_AUTONOMO", "1") != "0",
         )
         loop = asyncio.get_running_loop()
         combo = load_combo()

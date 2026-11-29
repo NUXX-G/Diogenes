@@ -18,6 +18,15 @@ from hands.system.windows import Win
 
 MAX_ELEMENTS = 80
 MAX_DEPTH = 14
+MAX_PRESSES = 20
+SPOKEN = {
+    **{str(i): (es, en) for i, (es, en) in enumerate(
+        (("cero", "zero"), ("uno", "one"), ("dos", "two"), ("tres", "three"), ("cuatro", "four"), ("cinco", "five"),
+         ("seis", "six"), ("siete", "seven"), ("ocho", "eight"), ("nueve", "nine")))},
+    "+": ("mas", "plus"), "-": ("menos", "minus"), "*": ("multiplicar por", "multiply by"), "x": ("multiplicar por", "multiply by"),
+    "/": ("dividir por", "divide by"), "=": ("es igual a", "equals"), "%": ("porcentaje", "percent"),
+    ",": ("separador decimal", "decimal separator"), ".": ("separador decimal", "decimal separator"),
+}  # fmt: skip
 # Además de las protegidas para cerrar: sitios donde un clic o una tecla cambia la seguridad o enseña secretos.
 NEVER = frozenset(
     [
@@ -219,6 +228,46 @@ class UiaService:
             }
         changed = before != [(e.role, e.name, e.value) for e in self._seen.values()]
         return {**after, "cambio_visible": changed, "mensaje": f"He pulsado «{element.name}»."}
+
+    def press(self, name: str, buttons: list[str], confirmed: bool) -> dict[str, Any]:
+        """Pulsa varios botones por su nombre, en orden, con las mismas reglas que uno. Si alguno no está, no pulsa ninguno."""
+        if not 1 <= len(buttons) <= MAX_PRESSES:
+            return {"ok": False, "mensaje": f"De 1 a {MAX_PRESSES} botones."}
+        seen = self.tree(name)
+        if seen.get("ok") is not True:
+            return seen
+        plan: list[str] = []
+        for wanted in buttons:
+            ref = self._button(wanted)
+            if ref is None:
+                names = ", ".join(e.name for e in self._seen.values() if e.role != "textbox")[:600]
+                return {
+                    "ok": False,
+                    "mensaje": f"No hay ningún botón «{wanted[:40]}»; no he pulsado nada. Están: {names}",
+                }
+            plan.append(self._seen[ref].name)
+        last: dict[str, Any] = {}
+        for done, label in enumerate(plan):
+            ref = next((r for r, e in self._seen.items() if e.name == label), None)
+            if ref is None:
+                return {"ok": False, "mensaje": f"He pulsado {', '.join(plan[:done])} y «{label}» ya no está."}
+            last = self.click(name, ref, confirmed and len(plan) == 1)
+            if last.get("ok") is not True:
+                said = f" Antes he pulsado {', '.join(plan[:done])}." if done and "mensaje" in last else ""
+                return {**last, "mensaje": f"{last.get('mensaje', '')}{said}"}
+            if "elementos" not in last:
+                break
+        return {**last, "mensaje": f"He pulsado {', '.join(f'«{p}»' for p in plan)}."}
+
+    def _button(self, wanted: str) -> str | None:
+        """El botón que se llama así: exacto, su símbolo («5» es «Cinco») o el único que empieza igual."""
+        name = normalize(wanted)
+        options = {name, *SPOKEN.get(wanted.strip(), ())}
+        exact = [r for r, e in self._seen.items() if e.role != "textbox" and normalize(e.name) in options]
+        if exact or not name:
+            return exact[0] if exact else None
+        near = [r for r, e in self._seen.items() if e.role != "textbox" and normalize(e.name).startswith(name)]
+        return near[0] if len(near) == 1 else None
 
     def write(self, name: str, ref: str, text: str) -> dict[str, Any]:
         found = self._target(name, ref)
