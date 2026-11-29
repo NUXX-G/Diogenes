@@ -75,7 +75,7 @@ class OllamaProvider:
         self._options: dict[str, Any] = {"temperature": temperature, "num_ctx": num_ctx, "num_predict": max_tokens}
         if num_thread > 0:
             self._options["num_thread"] = num_thread
-        self._client = client or httpx.AsyncClient(timeout=timeout)
+        self._client = client or httpx.AsyncClient(timeout=timeout, trust_env=False)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> OllamaProvider:
