@@ -16,7 +16,9 @@ ALLOWED = (
 )  # fmt: skip
 FORBIDDEN = re.compile(r"[;&|<>`$\n\r\\(){}*?!~#]")
 # Opciones que escriben o ejecutan otra cosa aunque la orden sea de mirar.
-DANGEROUS = re.compile(r"^(--output|-o|--ext-diff|--textconv|--web|-w|--exec|--no-index|-c|-C|--git-dir|--work-tree)(=|$)")
+DANGEROUS = re.compile(
+    r"^(--output|-o|--ext-diff|--textconv|--web|-w|--exec|--no-index|-c|-C|--git-dir|--work-tree)(=|$)"
+)
 
 
 def allowed(command: str) -> bool:
