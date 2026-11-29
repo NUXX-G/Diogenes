@@ -110,6 +110,22 @@ class OllamaProvider:
         verdad ya no paga ni la carga en frío ni la lectura del prompt de sistema y las herramientas."""
         return await self._send(self._body(messages, tools, {**self._options, "num_predict": 1}))
 
+    def set_context(self, tokens: int) -> None:
+        self._options["num_ctx"] = tokens
+
+    def set_cpu_only(self, on: bool) -> None:
+        """Modo juego: el modelo se queda en la CPU y deja la gráfica libre."""
+        if on:
+            self._options["num_gpu"] = 0
+        else:
+            self._options.pop("num_gpu", None)
+
+    async def unload(self) -> None:
+        try:
+            await self._client.post(f"{self.base_url}/api/generate", json={"model": self.model, "keep_alive": 0})
+        except httpx.HTTPError:
+            pass  # si Ollama no está, no hay nada que soltar
+
     async def _send(self, body: dict[str, Any]) -> LLMResponse:
         try:
             response = await self._client.post(f"{self.base_url}/api/chat", json=body)

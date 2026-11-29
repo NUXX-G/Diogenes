@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 from core.agent import TOOL_LABELS, Agent, AgentResult
@@ -37,6 +37,10 @@ def confirmation_text(tool: str, args: dict[str, Any]) -> str:
     return f"Confirmar {tool}({shown})?"
 
 
+class Unattended(str):
+    """Una orden que se ejecuta sola (rutina): no hay nadie delante para confirmar."""
+
+
 class Session:
     def __init__(
         self,
@@ -45,10 +49,17 @@ class Session:
         *,
         metrics: MetricsLog | None = None,
         show_metrics: bool = False,
+        commands: Sequence[Callable[[str], str | None]] = (),
+        on_answer: Callable[[str], None] | None = None,
+        on_state: Callable[[str, str], None] | None = None,
     ) -> None:
         self._write = write
         self._metrics = metrics  # una línea JSON por turno en logs/
         self._show_metrics = show_metrics  # y otra legible en la consola
+        self._on_answer = on_answer  # la respuesta, para decirla en voz alta
+        self._on_state = on_state or (lambda _state, _text: None)  # qué está pasando, para el overlay
+        self._unattended = False
+        self._commands = tuple(commands)  # comandos que no son del agente (p. ej. /modelo)
         self._release = release  # suelta lo que retenga hands (el navegador), sin cerrar ventanas
         self._queue: asyncio.Queue[str] = asyncio.Queue()
         self._current: asyncio.Task[AgentResult] | None = None
@@ -61,7 +72,11 @@ class Session:
 
     async def confirm(self, tool: str, args: dict[str, Any]) -> bool:
         """La siguiente línea que escriba el usuario es la respuesta. Se pregunta aquí para no competir con `read`."""
+        if self._unattended:
+            self._write(f"  ⚠ {confirmation_text(tool, args)} No lo hago: es una rutina y no hay nadie para confirmar.")
+            return False
         self._answer = asyncio.get_running_loop().create_future()
+        self._on_state("confirmar", confirmation_text(tool, args))
         self._write(f"  ⚠ {confirmation_text(tool, args)} [s/N]")
         try:
             return await self._answer
@@ -94,34 +109,70 @@ class Session:
             self._write(f"Aviso: no he podido soltar el navegador ({type(exc).__name__}).")
 
     async def _run_one(self, agent: Agent, line: str) -> None:
-        self._current = asyncio.create_task(agent.run(line))
+        self._current = asyncio.create_task(agent.run(str(line)))
+        self._on_state("pensando", str(line))
         task = self._current
         await asyncio.wait({task})  # no se propaga la cancelación: el trabajador sigue vivo tras un pánico
         self._current = None
         if task.cancelled():
+            self._on_state("parado", "")
             return
         exc = task.exception()
         if isinstance(exc, LLMError):
             self._write(f"Error del modelo: {exc}")
+            self._on_state("error", str(exc))
         elif exc is not None:
             self._write(f"Error: {type(exc).__name__}: {exc}")
+            self._on_state("error", type(exc).__name__)
         else:
             result = task.result()
+            if self._on_answer:
+                self._on_answer(result.answer)
+            self._on_state("hecho", result.answer)
             self._write(f"{result.answer}  ({len(result.steps)} acciones · {result.seconds:.1f} s)")
             if self._show_metrics:
                 self._write(f"  {describe(result.metrics)}")
             if self._metrics is not None:
                 self._metrics.record(result.metrics)
 
+    def _command(self, agent: Agent, line: str) -> str | None:
+        for source in self._commands:
+            if (reply := source(line)) is not None:
+                return reply
+        return agent.command(line)
+
+    def submit(self, line: str, *, unattended: bool = False) -> None:
+        """Encola una orden que no viene del teclado (voz, rutina). Con `unattended`, nadie puede confirmar nada."""
+        self._queue.put_nowait(Unattended(line) if unattended else line)
+
+    @property
+    def waiting(self) -> bool:
+        """¿Hay una pregunta esperando un sí o un no?"""
+        return self._answer is not None and not self._answer.done()
+
+    def answer(self, yes: bool) -> bool:
+        """Contesta a la pregunta pendiente, si la hay."""
+        if self._answer is None or self._answer.done():
+            return False
+        self._answer.set_result(yes)
+        return True
+
+    def _say(self, text: str) -> None:
+        self._write(text)
+        if self._on_answer:
+            self._on_answer(text)
+        self._on_state("hecho", text)
+
     async def _work(self, agent: Agent) -> None:
         while True:
             line = await self._queue.get()
+            self._unattended = isinstance(line, Unattended)
             try:
                 if line.lower() == NUEVO:
                     agent.reset()
                     self._write("Conversación reiniciada.")
-                elif (reply := agent.command(line)) is not None:
-                    self._write(reply)  # recetas, alias y modo enseñar: sin modelo, en orden con las tareas
+                elif (reply := self._command(agent, line)) is not None:
+                    self._say(reply)  # recetas, alias y modo enseñar: sin modelo, en orden con las tareas
                 else:
                     await self._run_one(agent, line)
             finally:

@@ -70,6 +70,17 @@ WEB_ADDRESS = re.compile(
 )
 # Coletillas que no nombran nada: "ábrelo OTRA VEZ", "ciérralo DE NUEVO".
 REPEAT_WORDS = frozenset({"otra", "vez", "de", "nuevo", "ahora", "mismo", "ya", "tambien"})
+# «lee X», «qué pone en X»: pide leer, no abrir
+_READS = re.compile(
+    r"(?:(?:oye|diogenes|puedes|por favor) )*(?:(?:lee|leeme|leer|read|read me) (?:(?:lo )?que (?:pone|dice|hay) en )?|"
+    r"(?:dime )?(?:lo )?que (?:pone|dice|marca|muestra|hay escrito) (?:en )?)(?P<what>.+)"
+)
+_FILE = re.compile(
+    r"(?:(?:el|la|mi|un|una|the|my) )?(?:archivo|fichero|documento|file|document)(?: de texto)?"
+    r"(?: llamado| que se llama)? (?P<name>.+)"
+)
+_FILE_NAME = re.compile(r"\w\.(?:txt|md|csv|log|json|srt|pdf|docx?|xlsx?|odt)\b", re.IGNORECASE)
+_NOT_AN_APP = frozenset({"pagina", "web", "pantalla", "portapapeles", "pestana", "page", "screen", "clipboard"})
 # Conjunciones que encadenan otra orden ("abre Spotify Y pon Daft Punk").
 CHAINING = frozenset({"y", "e", "luego", "despues", "tambien", "ademas", "and", "then"})
 
@@ -260,6 +271,21 @@ class IntentGate:
             if word in CHAINING and any(self._is_verb_word(w) for w in words[i + 1 :]):
                 return True
         return False
+
+    def reads(self, user_text: str) -> tuple[str, str] | None:
+        """Qué pide leer: ("archivo", nombre) o ("app", nombre de la ventana). None si no pide solo leer algo concreto."""
+        found = _READS.fullmatch(normalize(user_text))
+        if found is None or self.is_compound(user_text):
+            return None
+        what = found["what"]
+        if file := _FILE.fullmatch(what):
+            return "archivo", file["name"]
+        words = [w for w in what.split() if w not in FILLERS]
+        if _FILE_NAME.search(user_text):
+            return "archivo", " ".join(words)
+        if not words or set(words) & (_NOT_AN_APP | PRONOUNS):
+            return None
+        return "app", " ".join(words)
 
     def refers_only(self, user_text: str) -> bool:
         """¿El objetivo del mensaje es solo un pronombre o una referencia ("ciérralo", "ábrelo", "abre eso", "la

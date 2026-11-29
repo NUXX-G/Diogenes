@@ -113,8 +113,8 @@ async def test_la_respuesta_final_no_muestra_nombres_internos() -> None:
 
 
 def test_nombres_desconocidos_caen_en_una_etiqueta_generica() -> None:
-    nombres = {"browser_snapshot", "browser.snapshot", "clipboard_read"}
-    texto = _without_tool_names("Llamé a browser_snapshot y a clipboard_read.", nombres)
+    nombres = {"browser_snapshot", "browser.snapshot", "rara_cosa"}
+    texto = _without_tool_names("Llamé a browser_snapshot y a rara_cosa.", nombres)
     assert texto == "Llamé al navegador y a una herramienta."
 
 

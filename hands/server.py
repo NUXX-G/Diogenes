@@ -29,12 +29,17 @@ from hands.apps.index import AppIndex, cubre, ganador_por_uso, hay_ganador_claro
 from hands.apps.models import AppEntry, normalize
 from hands.apps.policy import LaunchPolicy
 from hands.apps.usage import UsageReader
+from hands.browser.rules import BrowserRules
 from hands.browser.service import BrowserService
 from hands.browser.session import DEFAULT_PORT, DEFAULT_PROFILE, BrowserSession
+from hands.extra import Audited, register
+from hands.files import Files
 from hands.system.closer import AppCloser, CloseConfig
+from hands.system.desk import DeskService, WinDesk
 from hands.system.media import Media, WinKeySender
 from hands.system.sessions import Sessions, WinrtBackend
 from hands.system.windows import Win, WinBackend
+from hands.uia.service import UiaBackend, UiaService
 from hands.web.fetch import HttpFetcher
 from hands.web.service import WebService
 from hands.web.store import TemplateStore
@@ -88,6 +93,7 @@ def build_server(
     desktop_scan: Callable[[], list[AppEntry]] | None = None,
     launch_policy: LaunchPolicy | None = None,
     ready_timeout: float = READY_TIMEOUT_SECONDS,
+    extras: Callable[[MCPServer, Audited], None] | None = None,
 ) -> MCPServer:
     server = MCPServer("hands-mcp")
     policy = launch_policy or LaunchPolicy.load()
@@ -523,6 +529,9 @@ def build_server(
         async def browser_current() -> dict[str, Any]:
             return await audited("browser.current", {}, browser.current)
 
+    if extras is not None:
+        extras(server, audited)
+
     return server
 
 
@@ -576,6 +585,14 @@ def _build_closer(session: BrowserSession) -> AppCloser:
     return AppCloser(WinBackend(), CloseConfig.load(), protected_pids=browser_pids)
 
 
+def _extras(closer: AppCloser | None) -> Callable[[MCPServer, Audited], None] | None:
+    if closer is None:
+        return None
+    desk = DeskService(WinDesk(), WinKeySender(), closer.open_windows)
+    uia = UiaService(UiaBackend, closer.open_windows, BrowserRules.load())
+    return lambda server, audited: register(server, audited, desk, uia, Files(Path.home()))
+
+
 async def serve(index: AppIndex, token: str, port: int, actions: ActionLog, db_path: Path) -> None:
     # Se arranca ya y el índice se carga en segundo plano: las herramientas de apps esperan a que esté listo.
     ttl = float(os.environ.get("DIOGENES_INDEX_CACHE_MINUTES", DEFAULT_TTL_SECONDS / 60)) * 60
@@ -605,6 +622,7 @@ async def serve(index: AppIndex, token: str, port: int, actions: ActionLog, db_p
         closer=closer,
         media=media,
         sessions=sessions,
+        extras=_extras(closer),
         desktop_scan=lambda: desktop.scan(desktop.roots()),
         usage=UsageReader(db_path, float(os.environ.get("DIOGENES_USO_VIDA_MEDIA_DIAS", "14"))),
     )

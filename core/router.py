@@ -8,6 +8,7 @@ no coincide con ninguno y sigue al planificador.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,6 +27,18 @@ ANSWERS = {
     "bajar_volumen": "He pulsado bajar volumen.",
     "silencio": "He pulsado silencio.",
 }
+
+_VOLUME = re.compile(r"(?:pon|ponme|sube|baja|set)? ?(?:el )?volumen? (?:al?|en|hasta el|to) (\d{1,3})(?: por ciento)?")
+_LOCK = frozenset(
+    [
+        "bloquea la pantalla",
+        "bloquea el pc",
+        "bloquea el ordenador",
+        "bloquea el equipo",
+        "lock the screen",
+        "lock the pc",
+    ]
+)
 
 
 @dataclass(frozen=True)
@@ -60,7 +73,13 @@ class Router:
         return " ".join(words.split())
 
     def match(self, text: str) -> Shortcut | None:
-        found = self._phrases.get(self._strip_filler(text))
+        words = self._strip_filler(text)
+        if level := _VOLUME.fullmatch(words):
+            value = min(100, int(level.group(1)))
+            return Shortcut("volume.set", {"nivel": value}, f"Volumen al {value} %.")
+        if words in _LOCK:
+            return Shortcut("system.lock", {}, "Pantalla bloqueada.")
+        found = self._phrases.get(words)
         if found is None:
             return None
         key, times = found
