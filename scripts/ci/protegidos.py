@@ -37,7 +37,10 @@ CI = re.compile(
     r"|(^|/)(ruff\.toml|mypy\.ini|clippy\.toml|coverage\.toml)$"
 )
 # Lo que una PR de CI puede llevar además de la CI.
-CI_COMPANIONS = re.compile(r"^(tests/unidad/test_ci[^/]*\.py|CLAUDE\.md|pyproject\.toml|uv\.lock|\.gitignore)$")
+CI_COMPANIONS = re.compile(r"^(tests/unidad/test_ci[^/]*\.py|CLAUDE\.md|pyproject\.toml|\.gitignore)$")
+DEPENDENCY_FILES = ("pyproject.toml", "uv.lock")
+# La parte de CLAUDE.md que dice cómo se revisa: solo cambia en una PR de CI.
+REVIEW_SECTION = "## Revisión sin humanos"
 # Nunca se versionan: resultados de mutación falsos, otra configuración de uv o un conftest que altere toda la sesión.
 NEVER = re.compile(
     r"^(mutants/|\.hypothesis/|uv\.toml$)|(^|/)(conftest\.py|__pycache__/.*|[^/]+\.(egg-info|dist-info)/.*|pyproject\.toml/.*)$|^.+/pyproject\.toml$"
@@ -48,10 +51,13 @@ HOMES = ("core/", "hands/", "scripts/", "tests/", "modelos/", "android/", "docke
 # Formas de terminar o apagar las pruebas desde el propio código: ningún fichero puede ganar ninguna.
 TRIPWIRES = re.compile(
     r"os\s*\._exit|\b_exit\b|pragma[^\n]*?no\s*(?:mutate|cover|branch)|"
-    r"pytest_plugins|__test__|\bdel\s+test|^[ \t\f]*#.*?coding[:=]\s*(?!utf-?8)",
+    r"pytest_plugins|__test__|^[ \t]*del\s+test|^[ \t\f]*#.*?coding[:=](?!\s*utf-?8)",
     re.MULTILINE | re.IGNORECASE,
 )
 # Y en el núcleo tampoco supresiones de los analizadores.
+CLASS_STACK = re.compile(r"^docker(/|-compose\.ya?ml$)")
+# Suprimir un aviso en el producto es decisión del dueño, no de una PR.
+SUPPRESSIONS = re.compile(r"nosec|nosem", re.IGNORECASE)
 # El producto no sabe nada de las herramientas de prueba, y nadie redirige de dónde se cargan los módulos.
 PRODUCT_TRIPWIRES = re.compile(
     r"\b_?pytest\b|\bunittest\b|\bhypothesis\b|\bmutmut\b|\bcoverage\b|__path__|meta_path|path_hooks"
@@ -69,12 +75,6 @@ FROZEN = (
     ("project", "dependencies"),
     ("project", "optional-dependencies"),
     ("project", "entry-points"),
-    ("tool", "pytest"),
-    ("tool", "mutmut"),
-    ("tool", "coverage"),
-    ("tool", "mypy"),
-    ("tool", "bandit"),
-    ("tool", "ruff"),
 )
 Read = Callable[[str, str], str | None]  # (commit, ruta) → contenido, o None si no existe
 
@@ -108,13 +108,16 @@ def kind(path: str) -> str:
 
 def mixture(paths: list[str]) -> str | None:
     kinds = {p: kind(p) for p in paths}
-    if "ci" in kinds.values():
+    if "uv.lock" in kinds:  # una PR de dependencias no lleva nada más
+        kinds = {p: "dependencias" if p in DEPENDENCY_FILES else k for p, k in kinds.items()}
+    elif "ci" in kinds.values():
         kinds = {p: "ci" if CI_COMPANIONS.search(p) else k for p, k in kinds.items()}
     if len(set(kinds.values())) <= 1:
         return None
     lines = [f"  - {p} ({k})" for p, k in sorted(kinds.items(), key=lambda x: x[1])]
-    return "La PR mezcla cosas que van en PR separadas (tests protegidos, CI, implementación):\n" + "\n".join(
-        lines[:40]
+    return (
+        "La PR mezcla cosas que van en PR separadas (tests protegidos, CI, dependencias, implementación):\n"
+        + "\n".join(lines[:40])
     )
 
 
@@ -124,31 +127,32 @@ def _section(data: dict[str, Any], path: tuple[str, ...]) -> Any:
     return data
 
 
-def weaker(before: dict[str, Any], after: dict[str, Any], *, implementation: bool) -> list[str]:
-    """Qué exigencias de pyproject baja la PR."""
+def weaker(before: dict[str, Any], after: dict[str, Any], *, dependencies_pr: bool) -> list[str]:
+    """`[tool.*]` decide qué se prueba y no cambia por PR; la exigencia del núcleo solo puede subir. Las dependencias solo
+    cambian en su propia PR."""
     problems = []
     old, new = (_section(d, ("tool", "diogenes", "mutacion")) for d in (before, after))
     if old:
         for key in ("minimo", "cobertura"):
             value = float(new.get(key, 0))
             if not (math.isfinite(value) and 0 <= value <= 100 and value >= float(old.get(key, 0))):
-                problems.append(f"baja {key} de mutación: {old.get(key)} → {new.get(key)}")
+                problems.append(f"baja la exigencia de {key}: {old.get(key)} → {new.get(key)}")
         if missing := set(old.get("nucleo", [])) - set(new.get("nucleo", [])):
             problems.append(f"saca del núcleo: {sorted(missing)}")
         if set(new.get("dependencias", [])) - set(old.get("dependencias", [])):
             problems.append("añade dependencias al núcleo")
         if "max_lineas" in old and int(new.get("max_lineas", 10**9)) > int(old["max_lineas"]):
             problems.append("sube el tamaño máximo del núcleo")
-    for key in ("skips", "exclude_dirs", "exclude"):
-        old_list, new_list = (set(_section(d, ("tool", "bandit")).get(key, [])) for d in (before, after))
-        if new_list - old_list:
-            problems.append(f"bandit deja de mirar: {sorted(new_list - old_list)}")
-    if implementation:
-        problems += [
-            f"una PR de implementación cambia [{'.'.join(path)}]"
-            for path in FROZEN
-            if _section(before, path) != _section(after, path)
-        ]
+    old_tools, new_tools = (
+        {k: v for k, v in _section(d, ("tool",)).items() if k != "diogenes"} for d in (before, after)
+    )
+    for name in sorted(old_tools.keys() | new_tools.keys()):
+        if old_tools.get(name) != new_tools.get(name):
+            problems.append(f"[tool.{name}] no cambia por PR")
+    if not dependencies_pr:
+        for path in FROZEN:
+            if _section(before, path) != _section(after, path):
+                problems.append(f"[{'.'.join(path)}] solo cambia en una PR de dependencias (con uv.lock y nada más)")
     return problems
 
 
@@ -178,6 +182,50 @@ def lost_tests(paths: list[str], read: Read, base: str, head: str) -> list[str]:
     return [f"desaparece el test protegido {name}" for name in sorted(before - after)]
 
 
+def declared(source: str | None) -> set[str]:
+    return set(re.findall(r"importorskip\(\s*[\"']([\w.]+)", source or ""))
+
+
+def checks(source: str | None) -> dict[str, int]:
+    """Cuántas comprobaciones (assert de algo que no sea una constante, o `raises`) lleva cada test."""
+    try:
+        tree = ast.parse(source or "")
+    except (SyntaxError, ValueError):
+        return {}
+    found: dict[str, int] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
+            real = [x for x in ast.walk(node) if isinstance(x, ast.Assert) and not isinstance(x.test, ast.Constant)]
+            calls = [x for x in ast.walk(node) if isinstance(x, ast.Call)]
+            found[node.name] = found.get(node.name, 0) + len(real) + len(calls)
+    return found
+
+
+def hollowed(paths: list[str], read: Read, base: str, head: str) -> list[str]:
+    """Un test protegido que ya existe no se vacía, ni pasa a saltarse por un módulo distinto."""
+    problems = []
+    for path in paths:
+        if not path.casefold().startswith(PROTECTED):
+            continue
+        before, after = read(base, path), read(head, path)
+        if before is None or after is None:
+            continue
+        if extra := declared(after) - declared(before):
+            problems.append(f"{path} pasa a saltarse por {sorted(extra)}")
+        counts = checks(after)
+        problems += [
+            f"{path}: {name} se queda sin comprobar nada"
+            for name, n in checks(before).items()
+            if n and not counts.get(name, 1)
+        ]
+    return problems
+
+
+def review_rules(text: str | None) -> str:
+    _, _, rest = (text or "").partition(f"\n{REVIEW_SECTION}\n")
+    return rest.split("\n## ", 1)[0]
+
+
 def tripped(paths: list[str], read: Read, base: str, head: str, core: list[str]) -> list[str]:
     problems = []
     for path in paths:
@@ -187,7 +235,7 @@ def tripped(paths: list[str], read: Read, base: str, head: str, core: list[str])
         if path in ("scripts/ci/protegidos.py", "tests/unidad/test_ci.py") and any(kind(p) == "ci" for p in paths):
             continue
         before, after = read(base, path) or "", read(head, path) or ""
-        product = [PRODUCT_TRIPWIRES] if path.startswith(("core/", "hands/")) else []
+        product = [PRODUCT_TRIPWIRES, SUPPRESSIONS] if path.startswith(("core/", "hands/")) else []
         patterns = [TRIPWIRES, *product, *([CORE_TRIPWIRES] if path.startswith(tuple(f"{c}/" for c in core)) else [])]
         for pattern in patterns:
             if len(pattern.findall(after)) > len(pattern.findall(before)):
@@ -249,6 +297,12 @@ def modules_of(commit: str) -> set[str]:
     return {m for n in names if n.endswith(".py") for m in re.findall(pattern, show(commit, n) or "")}
 
 
+def _final_job(text: str) -> list[str]:
+    """El trabajo `ci`, que junta a los demás: tiene que ir el último."""
+    lines = text.rstrip().splitlines()
+    return lines[lines.index("  ci:") :] if "  ci:" in lines else []
+
+
 def workflow_problems(path: str, before: str | None, text: str | None) -> list[str]:
     """`guardia.yml` y la cabecera de `ci.yml` (cuándo corre, permisos, entorno) no cambian por PR: para eso el dueño
     tiene que levantar la protección a mano. De los trabajos se exige una forma fija."""
@@ -264,6 +318,8 @@ def workflow_problems(path: str, before: str | None, text: str | None) -> list[s
     start = lines.index("jobs:")
     if before is not None and before.splitlines()[: start + 1] != lines[: start + 1]:
         return [f"la cabecera de {path} no se cambia por PR"]
+    if before is not None and _final_job(before) != _final_job(text):
+        return [f"el trabajo final de {path} no se cambia por PR"]
     expected = JOBS if path == WORKFLOWS[0] else frozenset({"guardia"})
     found = []
     inside = False  # ¿cuelga de una clave admitida del trabajo?
@@ -292,6 +348,13 @@ def judge(paths: list[str], read: Read, base: str, head: str) -> list[str]:
         if p.endswith(".py") and not p.startswith(HOMES) and read(head, p) is not None
     ]
     problems += lost_tests(paths, read, base, head)
+    problems += hollowed(paths, read, base, head)
+    problems += [f"{p}: el stack de clase no se toca desde aquí" for p in paths if CLASS_STACK.search(p.casefold())]
+    in_ci = any(kind(p) == "ci" for p in paths)
+    if "CLAUDE.md" in paths and not in_ci:
+        before_rules = review_rules(read(base, "CLAUDE.md"))
+        if before_rules and review_rules(read(head, "CLAUDE.md")) != before_rules:
+            problems.append(f"«{REVIEW_SECTION[3:]}» de CLAUDE.md solo cambia en una PR de CI")
     core = core_of(read(base, "pyproject.toml"))
     inside = [p for p in paths if p.startswith(tuple(f"{c}/" for c in core)) and p.endswith(".py")]
     problems += [f"desaparece del núcleo {p}" for p in inside if read(base, p) is not None and read(head, p) is None]
@@ -303,10 +366,7 @@ def judge(paths: list[str], read: Read, base: str, head: str) -> list[str]:
             old, new = tomllib.loads(before or ""), tomllib.loads(after)
         except tomllib.TOMLDecodeError as exc:
             return [*problems, f"pyproject.toml no se puede leer: {exc}"]
-            # Una PR que solo lleva acompañantes de CI (pyproject, uv.lock…) es de dependencias y se mira aparte.
-        alone = all(CI_COMPANIONS.search(p) for p in paths)
-        implementation = not alone and not any(kind(p) in ("ci", "tests") for p in paths)
-        problems += weaker(old, new, implementation=implementation)
+        problems += weaker(old, new, dependencies_pr="uv.lock" in paths)
         problems += dependencies(None, new)
     problems += tripped(paths, read, base, head, core)
     if "uv.lock" in paths:

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -130,22 +132,123 @@ def test_ninguna_pr_baja_la_exigencia(de: str, a: str, paths: list[str]) -> None
 
 @pytest.mark.parametrize(
     ("de", "a"),
-    [("minimo = 85.0", "minimo = 90"), ('nucleo = ["core/trust"]', 'nucleo = ["core/trust", "x"]'), ('["B101"]', "[]")],
+    [
+        ("minimo = 85.0", "minimo = 90"),
+        ('nucleo = ["core/trust"]', 'nucleo = ["core/trust", "x"]'),
+        ('["pyotp"]', "[]"),
+    ],
 )
 def test_subir_la_exigencia_si_vale(de: str, a: str) -> None:
     ci = ["pyproject.toml", "scripts/ci/x.py"]
     assert juzga(ci, {"pyproject.toml": PY}, {"pyproject.toml": PY.replace(de, a)}) == []
 
 
+HERRAMIENTAS = {
+    "pytest": ("[tool.pytest.ini_options]", 'addopts = "--collect-only"'),
+    "mutmut": ("[tool.mutmut]", "only_mutate = []"),
+    "coverage": ("[tool.coverage.run]", 'omit = ["core/trust/policy.py"]'),
+    "mypy": ("[tool.mypy]", "ignore_errors = true"),
+    "bandit": ("[tool.bandit]", 'tests = ["B999"]'),
+    "ruff": ("[tool.ruff]", "exclude = ['core']"),
+    "uv": ("[tool.uv]", "find-links = ['x']"),
+    "otra": ("[tool.otra]", "x = 1"),
+}
+
+
+@pytest.mark.parametrize("nombre", HERRAMIENTAS)
 @pytest.mark.parametrize(
-    "de", ['testpaths = ["tests"]', 'only_mutate = ["core/trust/*"]', 'skips = ["B101"]', 'dev = ["pytest"]']
+    "paths",
+    [
+        ["pyproject.toml"],
+        ["pyproject.toml", "core/x.py"],
+        ["pyproject.toml", "scripts/ci/x.py"],
+        ["pyproject.toml", "uv.lock"],
+        ["pyproject.toml", "CLAUDE.md"],
+    ],
 )
-def test_una_pr_de_implementacion_no_toca_la_configuracion_de_las_pruebas(de: str) -> None:
-    despues = {"pyproject.toml": PY.replace(de, 'addopts = "-k nada"')}
-    assert juzga(["pyproject.toml", "core/x.py"], {"pyproject.toml": PY}, despues)
-    assert juzga(["pyproject.toml", "scripts/ci/x.py"], {"pyproject.toml": PY}, despues) == []
+def test_las_herramientas_no_cambian_por_pr(nombre: str, paths: list[str]) -> None:
+    seccion, linea = HERRAMIENTAS[nombre]
+    limpio = re.sub(rf"\[tool\.{nombre}[^\]]*\]\n(?:[^\[].*\n)*", "", PY)
+    despues = {"pyproject.toml": f"{limpio}\n{seccion}\n{linea}\n", "uv.lock": ""}
+    assert any(f"[tool.{nombre}]" in p for p in juzga(paths, {"pyproject.toml": PY}, despues))
+
+
+def test_lo_demas_de_pyproject_si_cambia() -> None:
     otra = {"pyproject.toml": PY + '[project]\nname = "x"\n'}
     assert juzga(["pyproject.toml", "core/x.py"], {"pyproject.toml": PY}, otra) == []
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [["core/x.py"], ["scripts/ci/x.py"], ["tests/seguridad/test_a.py"], ["CLAUDE.md"], ["tests/unidad/test_ci.py"]],
+)
+def test_uv_lock_no_se_mezcla_con_nada(extra: list[str]) -> None:
+    assert any("mezcla" in p for p in juzga(["uv.lock", *extra], {}, {"uv.lock": ""}))
+
+
+@pytest.mark.parametrize("seccion", ["dependency-groups", "project.optional-dependencies", "project.entry-points"])
+@pytest.mark.parametrize(
+    "paths", [["pyproject.toml"], ["pyproject.toml", "core/x.py"], ["pyproject.toml", "scripts/ci/x.py"]]
+)
+def test_ninguna_dependencia_entra_de_otra_forma(seccion: str, paths: list[str]) -> None:
+    limpio = PY.replace('[dependency-groups]\ndev = ["pytest"]\n', "")
+    despues = {"pyproject.toml": f'{limpio}\n[{seccion}]\ndev = ["malo"]\n'}
+    assert any("PR de dependencias" in p for p in juzga(paths, {"pyproject.toml": limpio}, despues))
+
+
+@pytest.mark.parametrize("ruta", ["docker/x/Dockerfile", "docker-compose.yml", "Docker-Compose.yaml"])
+def test_el_stack_de_clase_no_se_toca(ruta: str) -> None:
+    assert juzga([ruta], {}, {ruta: "x"})
+
+
+@pytest.mark.parametrize("linea", ["os.system(x)  # nosec", "f(x)  # nosemgrep: regla", "g()  # NOSEM"])
+@pytest.mark.parametrize("ruta", ["core/x.py", "hands/x.py"])
+def test_el_producto_no_suprime_avisos(linea: str, ruta: str) -> None:
+    assert juzga([ruta], {}, {ruta: linea})
+    assert juzga([ruta], {ruta: linea}, {ruta: linea + "\n"}) == []
+
+
+REGLAS = "# x\n\n## Revisión sin humanos\n\nregla\n\n## Hoja de ruta\n\nbloque 1\n"
+
+
+def test_las_reglas_de_revision_solo_cambian_en_una_pr_de_ci() -> None:
+    md = "CLAUDE.md"
+    peor = REGLAS.replace("regla", "regla floja")
+    for malo in (peor, REGLAS.replace("## Revisión sin humanos", "## Otra"), "", None):
+        despues = {} if malo is None else {md: malo}
+        assert any("solo cambia en una PR de CI" in p for p in juzga([md, "core/x.py"], {md: REGLAS}, despues))
+    assert juzga([md, "core/x.py"], {md: REGLAS}, {md: REGLAS.replace("bloque 1", "bloque 2")}) == []
+    assert juzga([md, "scripts/ci/x.py"], {md: REGLAS}, {md: peor}) == []
+
+
+@pytest.mark.parametrize(
+    ("antes", "despues"),
+    [
+        ("def test_a():\n    assert f() == 1\n", "def test_a(): pass\n"),
+        ("def test_a():\n    assert x\n", "def test_a():\n    assert True\n"),
+        ("def test_a():\n    with pytest.raises(E): f()\n", "def test_a(): ...\n"),
+        ("class T:\n    def test_a(self):\n        assert x\n", "class T:\n    def test_a(self): return\n"),
+        (
+            "pytest.importorskip('core.trust')\ndef test_a(): assert x\n",
+            "pytest.importorskip('core.trsut')\ndef test_a(): assert x\n",
+        ),
+        ("def test_a(): assert x\n", "pytest.importorskip('core.nada')\ndef test_a(): assert x\n"),
+    ],
+)
+def test_un_test_protegido_no_se_vacia_ni_se_salta(antes: str, despues: str) -> None:
+    t = "tests/seguridad/test_a.py"
+    assert juzga([t], {t: antes}, {t: despues})
+    assert juzga([t], {t: antes}, {t: antes + "\ndef test_b():\n    assert y\n"}) == []
+
+
+def test_el_trabajo_final_de_ci_no_cambia() -> None:
+    antes = BASE_YML + "    steps:\n      - run: comprobar\n"
+    for malo in (
+        antes.replace("comprobar", "exit 0"),
+        antes + "  rust:\n    runs-on: x\n",
+        antes.replace("  ci:", "  rust:"),
+    ):
+        assert juzga([CI_YML], {CI_YML: antes}, {CI_YML: malo})
 
 
 def test_pyproject_borrado_o_roto() -> None:
@@ -245,7 +348,9 @@ def test_ningun_trabajo_se_hace_pasar_por_la_guardia(falso: str) -> None:
 
 @pytest.mark.parametrize("otra", [".github/workflows/guardia.otra.yml", ".github/workflows/x.yaml"])
 def test_no_hay_mas_workflows_que_los_conocidos(otra: str) -> None:
-    assert juzga([otra], {}, {otra: BASE_YML})
+    valido = (RAIZ / GUARDIA_YML).read_text(encoding="utf-8")
+    for texto in (BASE_YML, valido):
+        assert any("solo se admiten" in p for p in juzga([otra], {}, {otra: texto}))
 
 
 @pytest.mark.parametrize(
@@ -273,7 +378,8 @@ def test_trampas_para_apagar_pruebas(linea: str, ruta: str) -> None:
 
 
 def test_leer_con_una_codificacion_no_es_una_trampa() -> None:
-    assert juzga(["core/a.py"], {}, {"core/a.py": "open('x', encoding='latin-1')"}) == []
+    for linea in ("open('x', encoding='latin-1')", "# -*- coding: utf-8 -*-", "# coding=UTF8", "# resultado del test"):
+        assert juzga(["core/a.py"], {}, {"core/a.py": linea}) == []
 
 
 def test_el_test_de_la_ci_solo_se_libra_en_una_pr_de_ci() -> None:
@@ -284,7 +390,7 @@ def test_el_test_de_la_ci_solo_se_libra_en_una_pr_de_ci() -> None:
 
 @pytest.mark.parametrize(
     "linea",
-    ["# nosec", "# nosemgrep", "# nosem", "# type: ignore", "# NOQA", "# mypy: ignore-errors", "@no_type_check"],
+    ["# type: ignore", "# NOQA", "# mypy: ignore-errors", "@no_type_check"],
 )
 def test_en_el_nucleo_no_se_callan_los_analizadores(linea: str) -> None:
     for ruta, mal in (("core/trust/a.py", True), ("core/a.py", False)):
@@ -365,8 +471,8 @@ def test_la_guardia_no_cambia_por_pr(de: str) -> None:
     assert juzga([GUARDIA_YML], {GUARDIA_YML: texto}, {})
 
 
-def test_los_trabajos_de_ci_si_pueden_cambiar_por_dentro() -> None:
-    otro = BASE_YML + "    steps:\n      - run: echo hola\n"
+def test_los_demas_trabajos_si_pueden_cambiar_por_dentro() -> None:
+    otro = BASE_YML.replace("  ci:\n", "  rust:\n    steps:\n      - run: echo hola\n  ci:\n")
     assert juzga([CI_YML], {CI_YML: BASE_YML}, {CI_YML: otro}) == []
 
 
@@ -552,6 +658,18 @@ def test_un_plugin_instalado_no_se_carga(tmp_path: Path, monkeypatch: pytest.Mon
     monkeypatch.setenv("PYTHONPATH", str(tmp_path / "fuera"))
     _escribe(tmp_path, **{"tests/seguridad/test_a.py": "def test_a():\n    assert False\n"})
     assert ejecutados.run(tmp_path) == ["falla: tests.seguridad.test_a::test_a"]
+
+
+def test_acabar_el_proceso_a_medias_se_ve(tmp_path: Path) -> None:
+    fin = "import os\ndef test_a(): getattr(os, '_ex' + 'it')(0)\n"
+    assert ejecuta(tmp_path, **{"tests/seguridad/test_a.py": fin}) == ["pytest no ha dejado informe (código 0)"]
+
+
+def test_un_paquete_que_existe_no_se_salta(tmp_path: Path) -> None:
+    cuerpo = "import pytest\npytest.importorskip('core.trust', exc_type=ImportError)\ndef test_a(): ...\n"
+    roto = {"core/trust/__init__.py": "import noexiste_xyz\n", "tests/seguridad/test_a.py": cuerpo}
+    _escribe(tmp_path, **roto)
+    assert len(ejecutados.run(tmp_path)) == 1
 
 
 def test_un_fichero_que_no_aparece_en_el_informe_se_ve(tmp_path: Path) -> None:
@@ -875,3 +993,84 @@ def test_orphaned_ve_los_paquetes() -> None:
     read = _lector(estado)
     assert protegidos.orphaned(["core/web/__init__.py"], {"core.web"}, read, "base", "cabeza")
     assert protegidos.orphaned(["core/otro/__init__.py"], {"core.web"}, read, "base", "cabeza") == []
+
+
+# --- el hook que deja a los revisores solo mirar ----------------------------------------------------------------------
+
+HOOK = RAIZ / ".claude/hooks/solo_lectura.py"
+
+
+def _hook(entrada: str) -> int:
+    return subprocess.run(
+        [sys.executable, "-I", str(HOOK)], input=entrada, text=True, capture_output=True, check=False
+    ).returncode
+
+
+def _bash(orden: str) -> int:
+    return _hook(json.dumps({"tool_name": "Bash", "tool_input": {"command": orden}}))
+
+
+@pytest.mark.parametrize(
+    "orden",
+    [
+        "git diff main..HEAD -- core/agent.py",
+        "git log --oneline -5",
+        "git show HEAD:CLAUDE.md",
+        "gh pr view 10 -R NUXX-G/Diogenes --json headRefOid",
+        "gh pr diff 10",
+        "gh pr checks 10",
+        "gh run view 123 --log",
+    ],
+)
+def test_el_hook_deja_mirar(orden: str) -> None:
+    assert _bash(orden) == 0
+
+
+@pytest.mark.parametrize(
+    "orden",
+    [
+        "",
+        "cat x",
+        "git push",
+        "git diff --output=x",
+        "git diff -o x",
+        "git -c core.pager=x diff",
+        "git diff --ext-diff",
+        "git diff --no-index a b",
+        "git log | sh",
+        "git log; rm x",
+        "git log && rm x",
+        "git log > x",
+        "git show $(rm x)",
+        "git show `rm x`",
+        "git log\nrm x",
+        "gh pr merge 10",
+        "gh pr comment 10",
+        "gh pr view 10 --web",
+        "gh api repos",
+        "gh pr review 10 --approve",
+        "gitdiff",
+        "git  'diff",
+    ],
+)
+def test_el_hook_bloquea_lo_demas(orden: str) -> None:
+    assert _bash(orden) == 2
+
+
+@pytest.mark.parametrize(
+    "entrada", ["", "{", "[]", "{}", '{"tool_name": "Bash"}', '{"tool_name": "Write", "tool_input": {}}']
+)
+def test_el_hook_ante_la_duda_bloquea(entrada: str) -> None:
+    assert _hook(entrada) == 2
+
+
+@pytest.mark.parametrize(
+    "agente", ["atacante", "revisor-idiomas", "revisor-logica", "revisor-seguridad", "revisor-tests", "verificador"]
+)
+def test_todos_los_revisores_llevan_el_hook(agente: str) -> None:
+    cabecera = (RAIZ / f".claude/agents/{agente}.md").read_text(encoding="utf-8").split("---")[1]
+    datos = yaml.safe_load(cabecera)
+    assert datos["tools"] == "Read, Grep, Glob, Bash"
+    (regla,) = datos["hooks"]["PreToolUse"]
+    assert regla["matcher"] == "Bash" and "solo_lectura.py" in regla["hooks"][0]["command"]
+    assert regla["hooks"][0]["command"].endswith("|| exit 2")  # sin Python o con un fallo, también bloquea
