@@ -34,6 +34,8 @@
     "files.search": {"nivel": "LIBRE", "salida": "externa"},
     "files.open": {"nivel": "LIBRE", "sensibles": {"ruta": "ruta"}},
     "files.read": {"nivel": "LIBRE", "sensibles": {"ruta": "ruta"}, "salida": "externa"},
+    "files.look": {"nivel": "LIBRE", "sensibles": {"ruta": "ruta"}, "salida": "externa"},
+    "clipboard.look": {"nivel": "LIBRE", "salida": "externa"},
     "files.move": {"nivel": "DIRECTO", "sensibles": {"ruta": "ruta", "destino": "ruta"}},
     "files.trash": {"nivel": "DIRECTO", "sensibles": {"ruta": "ruta"}}
   }
