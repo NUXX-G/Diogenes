@@ -197,7 +197,9 @@ class Files:
             return path
         if path.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp") or path.stat().st_size > limit:
             return {"ok": False, "mensaje": "Solo miro imágenes png, jpg o webp que no sean enormes."}
-        return path.read_bytes()
+        with path.open("rb") as fh:
+            data = fh.read(limit + 1)
+        return data if len(data) <= limit else {"ok": False, "mensaje": "Esa imagen es demasiado grande."}
 
     def move(self, text: str, target: str) -> dict[str, Any]:
         path, folder = self._path(text), self._path(target)

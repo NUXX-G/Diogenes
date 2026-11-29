@@ -8,6 +8,7 @@ import zlib
 
 CF_DIB = 8
 MAX_DIB = 200_000_000
+MAX_SIDE = 12_000
 
 
 def _chunk(kind: bytes, data: bytes) -> bytes:
@@ -20,7 +21,13 @@ def dib_to_png(dib: bytes) -> bytes | None:
         return None
     header, width, height, planes, bits, compression = struct.unpack_from("<IiiHHI", dib)
     rows = abs(height)
-    if header < 40 or planes != 1 or bits not in (24, 32) or compression not in (0, 3) or width <= 0 or rows == 0:
+    if (
+        header < 40
+        or planes != 1
+        or bits not in (24, 32)
+        or compression not in (0, 3)
+        or not (0 < width <= MAX_SIDE and 0 < rows <= MAX_SIDE)
+    ):
         return None
     if compression == 3 and (len(dib) < 52 or struct.unpack_from("<III", dib, 40) != (0xFF0000, 0xFF00, 0xFF)):
         return None
