@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 import time
@@ -123,6 +124,10 @@ class Files:
         return not any(p.startswith(".") or any(s in p.lower() for s in SECRET) for p in parts) and ":" not in parts[-1]
 
     def _path(self, text: str) -> Path | dict[str, Any]:
+        if re.match(
+            r"[\\/]{2}|[\\/]\?\?", text.strip().strip("\"'")
+        ):  # red o dispositivo: solo con mirarla ya se conecta
+            return {"ok": False, "mensaje": "Esa ruta no es de tus carpetas."}
         path = Path(text)
         if not path.is_absolute():
             path = self._home / path
@@ -192,7 +197,7 @@ class Files:
             return path
         if isinstance(folder, dict):
             wanted = normalize(ALIASES.get(normalize(target), target))
-            named = next((r for r in self._roots if normalize(r.name) == wanted), None)
+            named = next((r for r in self._roots if normalize(r.name) == wanted or str(r) == target), None)
             if named is None:
                 return folder
             folder = named
