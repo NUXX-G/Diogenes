@@ -248,7 +248,7 @@ FAKES: dict[str, dict[str, Any]] = {
     "registro": {"client": {"type": "webauthn.create"}},
     "sin tipo": {"client": {"type": None}},
     "otro reto": {"client": {"challenge": b64url(bytes(32))}},
-    "reto vacío": {"client": {"challenge": ""}},
+    "reto vacio": {"client": {"challenge": ""}},
     "reto con relleno": {"client": {"challenge": b64url(RETO) + "="}},
     "reto que no es texto": {"client": {"challenge": 5}},
     "origen de phishing": {"client": {"origin": "https://diogenes.example.evil.example"}},
@@ -259,17 +259,17 @@ FAKES: dict[str, dict[str, Any]] = {
     "desde otro sitio": {"client": {"crossOrigin": True}},
     "otro rp_id": {"rp_id": "evil.example"},
     "sin presencia": {"flags": 0x04},
-    "sin verificación": {"flags": 0x01},
+    "sin verificacion": {"flags": 0x01},
     "sin bits": {"flags": 0x00},
     "corto": {"short": 1},
     "muy corto": {"short": 20},
-    "vacío": {"short": 37},
-    "cliente vacío": {"raw_client": b""},
+    "vacio": {"short": 37},
+    "cliente vacio": {"raw_client": b""},
     "cliente no JSON": {"raw_client": b"{"},
     "cliente lista": {"raw_client": b"[]"},
     "cliente nulo": {"raw_client": b"null"},
     "cliente no UTF-8": {"raw_client": b"\xff\xfe"},
-    "cliente vacío en JSON": {"raw_client": b"{}"},
+    "cliente vacio en JSON": {"raw_client": b"{}"},
 }
 
 
@@ -368,7 +368,7 @@ BAD_KEYS = {
     "algoritmo none": lambda: (Llave().der, 0),
     "HMAC": lambda: (Llave().der, 5),
     "basura": lambda: (b"basura", ES256),
-    "vacía": lambda: (b"", ES256),
+    "vacia": lambda: (b"", ES256),
     "Ed25519 en crudo": lambda: (ed25519.Ed25519PrivateKey.generate().public_key().public_bytes_raw(), EDDSA),
 }
 
