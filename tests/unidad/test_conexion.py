@@ -278,7 +278,7 @@ def test_las_rutas_de_red_se_rechazan_sin_mirarlas(caso: Caso, monkeypatch: pyte
         "/??/UNC/x.evil.com/s",
     ):
         ruta = ruta.replace("\\\\", "\\")
-        assert is_protected_path(str(tmp_path / ruta) if not ruta.startswith("file") else ruta), ruta
+        assert is_protected_path(ruta), ruta
         if not ruta.startswith("file"):
             assert files.open(ruta)["ok"] is False
             assert asyncio.run(caso.hace("files.open", ruta=ruta)) is False

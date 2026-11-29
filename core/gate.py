@@ -173,6 +173,11 @@ class Gate:
             for name in PATHS:
                 if isinstance(args.get(name), str) and args[name]:
                     folder = ALIASES.get(normalize(args[name]), args[name]) if name == "destino" else args[name]
+                    if folder.replace("\\", "/").startswith(
+                        ("//", "/??")
+                    ):  # red o dispositivo: tal cual, lo prohíbe el núcleo
+                        args[name] = folder
+                        continue
                     args[name] = str(self._home / folder)
         action = args.get("accion")
         if tool == POWER_TOOL and action in POWER_ACTIONS:
