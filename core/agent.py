@@ -113,6 +113,7 @@ MAX_CALLS_PER_RESPONSE = 4  # un modelo pequeño puede entrar en bucle y repetir
 HUMAN_FLAG = "confirmado"  # solo lo pone el código tras un "sí" humano; lo que proponga el modelo se descarta
 USER_NAMED_FLAG = "nombrado"  # solo lo pone el código si el mensaje del usuario pidió esa acción sobre esa app
 CODE_ONLY_ARGS = frozenset({HUMAN_FLAG, USER_NAMED_FLAG})
+QUESTION_ARGS = frozenset({"app", "ventanas", "motivo", "aviso", "objetivo"})
 # Argumentos que solo pone el código (un id del índice ya comprobado): el modelo cierra por nombre, así no inventa ids.
 HIDDEN_FROM_MODEL = {"apps.close": frozenset({"id"}), "apps.force_close": frozenset({"id"})}
 # Estas herramientas ven lo que hay abierto: deciden ellas si preguntar, con un único "sí" y el detalle real.
@@ -1706,6 +1707,8 @@ class Agent:
             return Step(call.name, call.arguments, f"ERROR: la herramienta '{call.name}' no existe", False)
         if not aliased and (via_alias := await self._via_alias(name, call, to_mcp)) is not None:
             return via_alias
+        # solo el código pone esto en la pregunta: si lo trae el modelo, taparía lo que de verdad se va a hacer
+        call = ToolCall(call.name, {k: v for k, v in call.arguments.items() if k not in QUESTION_ARGS})
         call = self._named_close_target(name, call)
         if name.startswith("browser.") and name != "browser.open" and self._intent.elsewhere:
             wrong = (
