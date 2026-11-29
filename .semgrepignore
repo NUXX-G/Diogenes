@@ -1,0 +1,1 @@
+# Nada: sin este fichero, semgrep se salta por su cuenta carpetas como vendor/ o tests/.

@@ -21,6 +21,7 @@ from urllib.parse import urljoin, urlsplit
 
 from hands.browser import snapshot
 from hands.browser.rules import BrowserRules
+from hands.browser.snapshot import Node
 from hands.web.domains import host_of, registrable
 
 STOP = "Me paro aquí y te lo paso a ti: no relleno contraseñas ni datos de pago, ni completo compras."
@@ -87,7 +88,7 @@ async def _read(page: BrowserPage) -> str | None:
 
 def _digest(text: str | None) -> str | None:
     """Huella del contenido de la página (sin los refs, que pueden renumerarse) para comprobar si una acción cambió algo."""
-    return None if text is None else hashlib.sha1(_REF_ATTR.sub("", text).encode()).hexdigest()
+    return None if text is None else hashlib.sha256(_REF_ATTR.sub("", text).encode()).hexdigest()
 
 
 def _changed(before: str | None, after: str | None) -> bool | None:
@@ -110,7 +111,7 @@ class BrowserService:
     def __init__(self, provider: PageProvider, rules: BrowserRules | None = None) -> None:
         self._provider = provider
         self._rules = rules or BrowserRules.load()
-        self._nodes: dict[str, snapshot.Node] = {}
+        self._nodes: dict[str, Node] = {}
         self._form_dirty = False  # Diogenes ha escrito en un campo que no es un buscador
         # Huella de la última página devuelta. NO se vuelve a leer antes de actuar: cada aria_snapshot renumera los
         # refs y el que el modelo acaba de ver dejaría de valer.
@@ -226,7 +227,7 @@ class BrowserService:
         }
 
     @staticmethod
-    async def _external_link(page: BrowserPage, node: snapshot.Node, here: str) -> str:
+    async def _external_link(page: BrowserPage, node: Node, here: str) -> str:
         """URL absoluta del enlace si lleva a otro dominio, o ''. Manda el href vivo: el del snapshot puede haber cambiado."""
         try:
             href = await page.href(node.ref)
@@ -290,7 +291,7 @@ class BrowserService:
                     return node.name
         return ""
 
-    def _search_field(self) -> snapshot.Node | None:
+    def _search_field(self) -> Node | None:
         fields = [
             n
             for n in self._nodes.values()

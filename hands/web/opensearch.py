@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import re
-import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from urllib.parse import urljoin
+
+from defusedxml.common import DefusedXmlException
+from defusedxml.ElementTree import ParseError, fromstring
 
 PLACEHOLDER = "{query}"
 _OPENSEARCH_TYPE = "application/opensearchdescription+xml"
@@ -48,8 +50,8 @@ def template_from_descriptor(xml_text: str) -> str | None:
     if "<!DOCTYPE" in xml_text.upper() or "<!ENTITY" in xml_text.upper():
         return None
     try:
-        root = ET.fromstring(xml_text.strip())
-    except ET.ParseError:
+        root = fromstring(xml_text.strip())
+    except (ParseError, DefusedXmlException):
         return None
     for element in root.iter():
         if _local(element.tag) != "Url":

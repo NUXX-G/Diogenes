@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Asistente personal con IA local que controla el PC (modo personal)"
 requires-python = ">=3.12,<3.15"
 dependencies = [
+    "defusedxml==0.7.1",
     "httpx==0.28.1",
     "httpx2==2.16.0",
     "mcp==2.3.0",
@@ -20,8 +21,11 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "hypothesis==6.170.23",
+    "mutmut==3.9.0 ; sys_platform == 'linux'",
     "pytest==9.2.0",
     "pytest-asyncio==1.4.1",
+    "pyyaml==6.0.3",
     "ruff==0.17.3",
 ]
 
@@ -33,3 +37,37 @@ pythonpath = ["."]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+
+[tool.mypy]
+files = ["core", "hands", "scripts/ci"]
+ignore_missing_imports = true
+warn_unused_ignores = false
+check_untyped_defs = true
+no_implicit_optional = true
+
+[tool.bandit]
+# B101 assert para acotar tipos (no es una defensa); B404/B603/B606/B607 lanzar procesos es el trabajo de hands, siempre
+# con lista de argumentos: una shell la prohíbe la regla diogenes-sin-shell de semgrep.
+skips = ["B101", "B404", "B603", "B606", "B607"]
+
+[tool.mutmut]
+source_paths = ["core/"]
+only_mutate = ["core/trust/*"]
+also_copy = ["hands/", "configuracion/", "tests/"]
+pytest_add_cli_args_test_selection = ["tests/seguridad/", "tests/contrato/", "tests/unidad/trust/"]
+use_git_change_detection = false
+timeout_constant = 5.0
+
+[tool.coverage.report]
+# Nada queda fuera de la cuenta: ni pragmas ni `if TYPE_CHECKING`, que coverage excluye por defecto.
+exclude_lines = []
+partial_branches = []
+
+[tool.diogenes.mutacion]
+# Qué ficheros son el núcleo y qué tanto por ciento de sus mutantes tienen que matar los tests. La guardia falla si `minimo`
+# baja o si algo sale de `nucleo`.
+nucleo = ["core/trust"]
+minimo = 85.0
+cobertura = 100
+max_lineas = 2000
+dependencias = ["cryptography", "pyotp"]

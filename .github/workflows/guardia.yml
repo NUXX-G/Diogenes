@@ -1,0 +1,34 @@
+name: Guardia
+
+# pull_request_target ejecuta SIEMPRE el workflow y el guion de main, no los de la PR: la PR no puede aflojar a su juez.
+# Es seguro porque nada de la PR se ejecuta: solo se descargan sus commits y se leen como datos, con un token de solo
+# lectura, y los datos de la PR llegan por variables de entorno, nunca dentro del guion.
+on:
+  pull_request_target:
+    branches: [main] # una PR contra otra rama la juzgaría el guion de esa rama
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  guardia:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Lee la PR como datos y la juzga con el guion de main
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          git fetch -q --no-tags origin "refs/pull/${NUMBER}/head"
+          git cat-file -e "${HEAD}^{commit}"
+          cp scripts/ci/protegidos.py "$RUNNER_TEMP/protegidos.py"
+          python3 -I "$RUNNER_TEMP/protegidos.py" "$BASE" "$HEAD"

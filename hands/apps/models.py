@@ -26,7 +26,10 @@ class AppEntry:
 
 def short_id(source: str, key: str) -> str:
     """Id corto y estable. Los AppID de Windows miden decenas de caracteres y un modelo pequeño los deforma al copiarlos."""
-    return f"{source}:{hashlib.sha1(key.encode()).hexdigest()[:8]}"
+    # Los ids ya están guardados en el uso y los alias: cambiar de hash los perdería. No es una defensa.
+    # nosemgrep: python.lang.security.insecure-hash-algorithms.insecure-hash-algorithm-sha1
+    digest = hashlib.sha1(key.encode(), usedforsecurity=False)
+    return f"{source}:{digest.hexdigest()[:8]}"
 
 
 def normalize(text: str) -> str:

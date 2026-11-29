@@ -8,6 +8,7 @@ from typing import Any, Protocol
 import httpx2
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
+from mcp.types import TextContent
 
 from core.llm.base import ToolSpec
 
@@ -30,7 +31,7 @@ class McpTools:
 
     async def call(self, name: str, arguments: dict[str, Any]) -> str:
         result = await self._client.call_tool(name, arguments)
-        text = "\n".join(block.text for block in result.content if getattr(block, "type", "") == "text")
+        text = "\n".join(block.text for block in result.content if isinstance(block, TextContent))
         return f"ERROR: {text}" if result.is_error else text
 
 

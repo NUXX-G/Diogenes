@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from core.llm.base import LLMResponse, LLMUsage, Message, ToolCall, ToolSpec
 
@@ -133,7 +134,8 @@ def scripted(plan: Callable[[set[str]], list[Step]]) -> Policy:
         kind, value = steps[min(done, len(steps) - 1)]
         if kind == "say":
             return LLMResponse(str(value))
-        name, args = value  # type: ignore[misc]
+        called: Any = value
+        name, args = called
         arguments = args(_last_tool(messages)) if callable(args) else dict(args)
         return LLMResponse("", (ToolCall(name, arguments),))
 

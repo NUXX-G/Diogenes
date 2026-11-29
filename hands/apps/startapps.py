@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from typing import Literal
 
 from hands.apps.models import AppEntry, es_ruido, short_id
 
@@ -29,6 +30,6 @@ def parse(output: str) -> list[AppEntry]:
         if not app_id or es_ruido(name):
             continue
         # Los accesos .url (p. ej. juegos de Steam) aparecen con una URI como AppID: se abre como protocolo.
-        kind = "uri" if _ES_URI.match(app_id) else "shell"
+        kind: Literal["uri", "shell"] = "uri" if _ES_URI.match(app_id) else "shell"
         entries.append(AppEntry(short_id(SOURCE, app_id), name, SOURCE, kind, app_id))
     return entries

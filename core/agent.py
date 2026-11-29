@@ -891,9 +891,9 @@ class Agent:
         if pending and len(pending.options) > 1 and is_affirmation(request) and not resolve(request, pending.options):
             # "sí" ante varias opciones no elige ninguna: se vuelve a preguntar en código, sin que el modelo adivine
             self._trim()
-            answer = ask_again(pending.options)
-            self._history += [Message("user", request), Message("assistant", answer)]
-            return AgentResult(answer, seconds=time.monotonic() - started)
+            question = ask_again(pending.options)
+            self._history += [Message("user", request), Message("assistant", question)]
+            return AgentResult(question, seconds=time.monotonic() - started)
 
         original, text = self._apply_pending_choice(request)
         self._request = original
@@ -1358,8 +1358,8 @@ class Agent:
             name = str(data.get("nombre", ""))
             return f"He abierto {name}." if covers(target, [name]) else None
         if last.tool == "apps.launch" and data.get("ok") is True:
-            name = self._intent.app_name(args.get("id", ""))
-            return f"He abierto {name}." if name and covers(target, [name]) else None
+            known = self._intent.app_name(args.get("id", ""))
+            return f"He abierto {known}." if known and covers(target, [known]) else None
         if last.tool in ("apps.close", "apps.force_close") and data.get("cerrada") is True:
             message = str(data.get("mensaje", ""))
             closing = self._intent.close_target(request, whole=True)  # sin el modo: «a la fuerza» no es la app

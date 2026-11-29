@@ -472,9 +472,9 @@ class IntentGate:
                 self._known_apps[str(item["id"])] = str(item["nombre"])
         if rule is not None and rule.target == "app":  # se ejecutó por orden del usuario: de eso se habla ahora
             app_id = str(data.get("id") or args.get("id") or args.get("nombre") or "")
-            name = self._known_apps.get(app_id) or (None if ID_LIKE.match(app_id) else app_id)
-            if name:
-                self._referent = ("app", name)
+            spoken = self._known_apps.get(app_id) or (None if ID_LIKE.match(app_id) else app_id)
+            if spoken:
+                self._referent = ("app", spoken)
         if tool in self._config.free_in_web:
             self._web_ok = True
         elif rule is not None and rule.target in ("url", "sitio"):
