@@ -105,7 +105,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "$(find tests/fuzz -name 'test_*.py' 2>/dev/null)" ]; then
-            uv run --no-sync pytest -q tests/fuzz
+            # 5: todo se salta porque el módulo aún no existe; ejecutados.py comprueba que es por eso
+            uv run --no-sync pytest -q tests/fuzz || test "$?" -eq 5
           else
             echo "Aún no hay pruebas de fuzzing (llegan con feat/confianza)."
           fi

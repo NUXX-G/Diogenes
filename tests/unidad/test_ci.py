@@ -47,7 +47,8 @@ def juzga(paths: list[str], antes: dict[str, str] | None = None, despues: dict[s
     ],
 )
 def test_pr_validas(paths: list[str]) -> None:
-    assert juzga(paths) == []
+    yml = {CI_YML: BASE_YML}
+    assert juzga(paths, yml, yml) == []
 
 
 @pytest.mark.parametrize(
@@ -218,6 +219,15 @@ def test_los_workflows_de_este_repo_valen() -> None:
         BASE_YML + '  "gu\\x61rdia":\n    runs-on: x\n',
         BASE_YML + "  otro:\n    name: guardia\n",
         BASE_YML + "    name: guardia\n",
+        BASE_YML + '    "n\\x61me": guardia\n',
+        BASE_YML + "    ? name\n    : guardia\n",
+        BASE_YML.replace("    runs-on: x\n", "     runs-on: x\n     name: guardia\n"),
+        BASE_YML + "    <<: *a\n",
+        BASE_YML + "  rust:\n      runs-on: x\n      name: guardia\n",
+        BASE_YML + "    steps: &a\n",
+        BASE_YML + "    !!str name: guardia\n",
+        BASE_YML + "\tname: guardia\n",
+        BASE_YML + "      \tname: guardia\n",
         BASE_YML + '    "name": guardia\n',
         BASE_YML + " guardia:\n  runs-on: x\n",
         BASE_YML.replace("jobs:\n", "jobs: {guardia: {runs-on: x}}\nz:\n"),
@@ -329,12 +339,59 @@ def test_pyproject_sin_fuentes_a_medida(uv: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "permiso",
-    ["permissions: write-all", "  checks: write", "  statuses: write", "  contents:   write", '  contents: "write"'],
+    ("de", "a"),
+    [
+        ("  contents: read", "permissions: write-all"),
+        ("  contents: read", "  statuses: write"),
+        ("  contents: read", '  statuses: "wr\\x69te"'),
+        ("  contents: read", "  statuses: !!str write"),
+        ("permissions:\n  contents: read\n", ""),
+        ("  push:", "  pull_request_target:"),
+        ("jobs:", "env:\n  PYTEST_ADDOPTS: -k nada\njobs:"),
+    ],
 )
-def test_ningun_workflow_pide_escritura(permiso: str) -> None:
-    ci = ".github/workflows/ci.yml"
-    assert juzga([ci], {ci: "x"}, {ci: f"x\n{permiso}\n"})
+def test_la_cabecera_de_ci_no_cambia_por_pr(de: str, a: str) -> None:
+    assert BASE_YML.count(de) == 1
+    assert any("cabecera" in p for p in juzga([CI_YML], {CI_YML: BASE_YML}, {CI_YML: BASE_YML.replace(de, a)}))
+
+
+@pytest.mark.parametrize("de", ["pull_request_target", "contents: read", "python3 -I", "ref: main"])
+def test_la_guardia_no_cambia_por_pr(de: str) -> None:
+    texto = (RAIZ / GUARDIA_YML).read_text(encoding="utf-8")
+    assert de in texto
+    assert any(
+        "no se cambia" in p for p in juzga([GUARDIA_YML], {GUARDIA_YML: texto}, {GUARDIA_YML: texto.replace(de, "x")})
+    )
+    assert juzga([GUARDIA_YML], {GUARDIA_YML: texto}, {})
+
+
+def test_los_trabajos_de_ci_si_pueden_cambiar_por_dentro() -> None:
+    otro = BASE_YML + "    steps:\n      - run: echo hola\n"
+    assert juzga([CI_YML], {CI_YML: BASE_YML}, {CI_YML: otro}) == []
+
+
+@pytest.mark.parametrize(
+    "linea", ["import _pytest.python", "import pytest", "x = 'mutmut' in y", "__path__ = ['core/otra']"]
+)
+@pytest.mark.parametrize("ruta", ["core/__init__.py", "hands/x.py"])
+def test_el_producto_no_sabe_nada_de_las_pruebas(linea: str, ruta: str) -> None:
+    assert juzga([ruta], {ruta: ""}, {ruta: linea})
+    assert juzga(["tests/unidad/test_x.py"], {}, {"tests/unidad/test_x.py": linea}) == []
+
+
+def test_un_modulo_no_suplanta_al_nucleo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert juzga(["core/trust.py"], {}, {"core/trust.py": "x = 1"})
+    _escribe(tmp_path, **{"pyproject.toml": PY, "core/trust.py": ""})
+    for guion in (nucleo, mutacion):
+        monkeypatch.setattr(guion, "ROOT", tmp_path)
+        assert guion.main() == 1
+
+
+def test_una_dependencia_nueva_va_en_su_propia_pr() -> None:
+    antes = PY + '[project]\ndependencies = ["a==1"]\n'
+    despues = {"pyproject.toml": antes.replace("a==1", 'a==1", "b==1'), "uv.lock": ""}
+    assert juzga(["pyproject.toml", "uv.lock", "core/x.py"], {"pyproject.toml": antes}, despues)
+    assert juzga(["pyproject.toml", "uv.lock"], {"pyproject.toml": antes}, despues) == []
 
 
 def _git(d: Path, *args: str) -> str:
@@ -665,6 +722,7 @@ def test_lo_que_no_puede_importar_el_nucleo(tmp_path: Path, malo: str) -> None:
         ("class A(enum.StrEnum):\n    def __init__(self): self.x = 1", "Enum"),
         ("class A(Protocol):\n    def f(self): return 1", "Protocol"),
         ("import sys", "importa sys"),
+        ("__path__ = ['core/otra']", "de dónde se cargan"),
         ("def f(a, b): return len(a - {b}) >= 2", "lógica dentro de len"),
         ("def f(a, n): return len(a[: n - 1])", "lógica dentro de len"),
         ("def f(a): return len(g(a))", "lógica dentro de len"),
@@ -711,6 +769,7 @@ X = re.compile('a')
 @dataclass(frozen=True)
 class A:
     n: int = 0
+    caduca: float | None = None
     d: dict = field(default_factory=dict)
 
     @property
@@ -769,3 +828,50 @@ def test_nucleo_de_punta_a_punta(
     monkeypatch.setattr(nucleo.subprocess, "run", run)
     assert nucleo.main() == mal
     assert "--branch" in vistas[0] and "tests/seguridad" in vistas[0] and "--fail-under=100" in vistas[1]
+
+
+# --- los puntos de entrada de la CI fallan cuando tienen que fallar ----------------------------------------------------
+
+
+def test_ejecutados_main_devuelve_el_fallo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ejecutados, "ROOT", tmp_path)
+    assert ejecutados.main() == 0
+    _escribe(tmp_path, **{"tests/seguridad/test_a.py": "def test_a():\n    assert False\n"})
+    assert ejecutados.main() == 1
+
+
+def test_traducciones_main_devuelve_el_fallo(tmp_path: Path) -> None:
+    _catalogo(tmp_path, {"a": "hola"}, {})
+    assert traducciones.main([str(tmp_path)]) == 1
+
+
+def test_nucleo_main_devuelve_el_fallo_aunque_los_tests_pasen(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(nucleo, "ROOT", tmp_path)
+    monkeypatch.setattr(nucleo.subprocess, "run", lambda args, **_kw: subprocess.CompletedProcess(args, 0))
+    _escribe(tmp_path, **{"pyproject.toml": PY, "core/trust/a.py": "import requests\n"})
+    assert nucleo.main() == 1
+
+
+def test_protegidos_main_ve_los_enlaces(repo: Path) -> None:
+    base = _commit(repo)
+    blob = _git(repo, "rev-parse", "HEAD:core/x.py").strip()
+    _git(repo, "update-index", "--add", "--cacheinfo", f"120000,{blob},core/enlace")
+    _git(repo, "commit", "-qm", "enlace")
+    assert protegidos.main([base, _git(repo, "rev-parse", "HEAD").strip()]) == 1
+
+
+def test_un_fichero_no_se_salta_por_lo_que_pide_otro(tmp_path: Path) -> None:
+    uno = "import pytest\npytest.importorskip('core.todavia_no')\n" + BUENO
+    otro = "import pytest\ndef test_b(): pytest.skip(\"could not import 'core.todavia_no'\")\n"
+    assert ejecuta(tmp_path, **{"tests/seguridad/test_a.py": uno, "tests/seguridad/test_b.py": otro})
+
+
+def _lector(estado: dict[str, dict[str, str]]) -> protegidos.Read:
+    return lambda commit, path: estado[commit].get(path)
+
+
+def test_orphaned_ve_los_paquetes() -> None:
+    estado = {"base": {"core/web/__init__.py": ""}, "cabeza": {}}
+    read = _lector(estado)
+    assert protegidos.orphaned(["core/web/__init__.py"], {"core.web"}, read, "base", "cabeza")
+    assert protegidos.orphaned(["core/otro/__init__.py"], {"core.web"}, read, "base", "cabeza") == []

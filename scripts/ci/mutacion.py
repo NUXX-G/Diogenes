@@ -41,6 +41,9 @@ def verdict(dead: int, total: int, minimum: float) -> str | None:
 
 def main() -> int:
     config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["diogenes"]["mutacion"]
+    if any((ROOT / f"{p}.py").exists() for p in config["nucleo"]):
+        print("un módulo suplantaría al núcleo")
+        return 1
     if not any((ROOT / p).exists() for p in config["nucleo"]):
         print("Aún no hay núcleo de confianza (llega con feat/confianza).")
         return 0

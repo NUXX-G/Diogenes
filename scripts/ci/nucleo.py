@@ -172,7 +172,10 @@ def unmutated_places(tree: ast.Module, classes: list[ast.ClassDef]) -> list[str]
         if isinstance(statement, (*FUNCTIONS, ast.ClassDef, ast.Import, ast.ImportFrom)):
             continue
         simple = isinstance(statement, (ast.Assign, ast.AnnAssign, ast.Expr, ast.Pass))
-        if not simple or has_logic(statement):
+        value = getattr(statement, "value", None)
+        if "__path__" in ast.unparse(statement):
+            found.append("cambia de dónde se cargan los módulos")
+        if not simple or (value is not None and has_logic(value)):
             found.append(f"lógica suelta en la línea {statement.lineno}")
     return found
 
@@ -195,6 +198,9 @@ def problems(root: Path, core: str, max_lines: int, allowed: list[str]) -> list[
 
 def main() -> int:
     settings = config(ROOT)
+    if wrong := [c for c in settings["nucleo"] if (ROOT / f"{c}.py").exists()]:
+        print(f"{wrong[0]}.py suplantaría al núcleo")
+        return 1
     cores = [c for c in settings["nucleo"] if (ROOT / c).exists()]
     if not cores:
         print("Aún no hay núcleo de confianza (llega con feat/confianza).")

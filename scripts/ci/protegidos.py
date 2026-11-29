@@ -52,14 +52,23 @@ TRIPWIRES = re.compile(
     re.MULTILINE | re.IGNORECASE,
 )
 # Y en el núcleo tampoco supresiones de los analizadores.
+# El producto no sabe nada de las herramientas de prueba, y nadie redirige de dónde se cargan los módulos.
+PRODUCT_TRIPWIRES = re.compile(
+    r"\b_?pytest\b|\bunittest\b|\bhypothesis\b|\bmutmut\b|\bcoverage\b|__path__|meta_path|path_hooks"
+)
 CORE_TRIPWIRES = re.compile(r"nosec|nosem|type:\s*ignore|noqa|mypy:|no_type_check|ruff:|fmt:\s*off", re.IGNORECASE)
 # Los únicos workflows y, en ci.yml, los únicos trabajos. Se exige la forma de bloque más simple de YAML, sin alias,
 # escapes ni mapas en línea: así un trabajo no puede hacerse pasar por la guardia.
 WORKFLOWS = (".github/workflows/ci.yml", ".github/workflows/guardia.yml")
+# Lo que puede llevar un trabajo. Sin `name`: su nombre es su clave. Todo lo demás va con seis espacios o más.
+JOB_KEYS = frozenset({"runs-on", "timeout-minutes", "strategy", "env", "steps", "needs", "if"})
 JOBS = frozenset({"python", "analisis", "mutacion", "fuzzing", "rust", "android", "ci"})
 # Secciones de pyproject que deciden qué se prueba: solo cambian en una PR de CI o de tests.
 FROZEN = (
     ("dependency-groups",),
+    ("project", "dependencies"),
+    ("project", "optional-dependencies"),
+    ("project", "entry-points"),
     ("tool", "pytest"),
     ("tool", "mutmut"),
     ("tool", "coverage"),
@@ -178,7 +187,8 @@ def tripped(paths: list[str], read: Read, base: str, head: str, core: list[str])
         if path in ("scripts/ci/protegidos.py", "tests/unidad/test_ci.py") and any(kind(p) == "ci" for p in paths):
             continue
         before, after = read(base, path) or "", read(head, path) or ""
-        patterns = [TRIPWIRES, *([CORE_TRIPWIRES] if path.startswith(tuple(f"{c}/" for c in core)) else [])]
+        product = [PRODUCT_TRIPWIRES] if path.startswith(("core/", "hands/")) else []
+        patterns = [TRIPWIRES, *product, *([CORE_TRIPWIRES] if path.startswith(tuple(f"{c}/" for c in core)) else [])]
         for pattern in patterns:
             if len(pattern.findall(after)) > len(pattern.findall(before)):
                 found = pattern.findall(after)[-1]
@@ -239,23 +249,34 @@ def modules_of(commit: str) -> set[str]:
     return {m for n in names if n.endswith(".py") for m in re.findall(pattern, show(commit, n) or "")}
 
 
-def workflow_problems(path: str, text: str | None) -> list[str]:
-    if text is None:
-        return []
+def workflow_problems(path: str, before: str | None, text: str | None) -> list[str]:
+    """`guardia.yml` y la cabecera de `ci.yml` (cuándo corre, permisos, entorno) no cambian por PR: para eso el dueño
+    tiene que levantar la protección a mano. De los trabajos se exige una forma fija."""
     if path not in WORKFLOWS:
-        return [f"{path}: solo se admiten {', '.join(WORKFLOWS)}"]
-    found = []
-    expected = JOBS if path == WORKFLOWS[0] else frozenset({"guardia"})
-    tops = [line for line in text.splitlines() if re.match(r"[^\s#]", line)]
-    start = text.splitlines().index("jobs:") if tops.count("jobs:") == 1 else None
-    if start is None or not all(re.fullmatch(r"[a-z-]+:( [^{\[&*!|>'\"]*)?", line) for line in tops):
+        return [] if text is None else [f"{path}: solo se admiten {', '.join(WORKFLOWS)}"]
+    if text is None:
+        return [f"{path} desaparece"]
+    if path == WORKFLOWS[1] and before is not None and before != text:
+        return [f"{path} no se cambia por PR"]
+    lines = text.splitlines()
+    if lines.count("jobs:") != 1 or any(re.match(r"[^\s#]", line) for line in lines[lines.index("jobs:") + 1 :]):
         return [f"{path} no tiene la forma esperada"]
-    for line in text.splitlines()[start + 1 :]:
-        job = re.match(r" {0,3}([^\s#].*)", line)
-        if job and (not line.startswith("  ") or line[2:] not in {f"{name}:" for name in expected}):
-            found.append(f"{path}: trabajo no admitido: {line.strip()[:40]}")
-        if re.match(r" {4}[\"']?name\b", line) or (re.match(r" {0,6}\S", line) and re.search(r"<<\s*:|&\w|\t", line)):
-            found.append(f"{path}: un trabajo no puede cambiar de nombre: {line.strip()[:40]}")
+    start = lines.index("jobs:")
+    if before is not None and before.splitlines()[: start + 1] != lines[: start + 1]:
+        return [f"la cabecera de {path} no se cambia por PR"]
+    expected = JOBS if path == WORKFLOWS[0] else frozenset({"guardia"})
+    found = []
+    inside = False  # ¿cuelga de una clave admitida del trabajo?
+    for line in lines[start + 1 :]:
+        body = line.lstrip(" ")
+        depth = len(line) - len(body)
+        if not body or body.startswith("#"):
+            continue
+        job = depth == 2 and body in {f"{name}:" for name in expected}
+        key = depth == 4 and body.split(":", 1)[0] in JOB_KEYS and "&" not in body and "*" not in body
+        if not (job or key or (depth >= 6 and inside and "\t" not in line)):
+            found.append(f"{path}: línea de trabajo no admitida: {body[:40]}")
+        inside = key or (inside and not job)
     return found
 
 
@@ -282,21 +303,18 @@ def judge(paths: list[str], read: Read, base: str, head: str) -> list[str]:
             old, new = tomllib.loads(before or ""), tomllib.loads(after)
         except tomllib.TOMLDecodeError as exc:
             return [*problems, f"pyproject.toml no se puede leer: {exc}"]
-        implementation = not any(kind(p) in ("ci", "tests") for p in paths)
+            # Una PR que solo lleva acompañantes de CI (pyproject, uv.lock…) es de dependencias y se mira aparte.
+        alone = all(CI_COMPANIONS.search(p) for p in paths)
+        implementation = not alone and not any(kind(p) in ("ci", "tests") for p in paths)
         problems += weaker(old, new, implementation=implementation)
         problems += dependencies(None, new)
     problems += tripped(paths, read, base, head, core)
     if "uv.lock" in paths:
         problems += dependencies(read(head, "uv.lock"), {})
     for path in paths:
-        if not path.startswith(".github/workflows/"):
-            continue
-        before, after = read(base, path), read(head, path)
-        if before is not None and after is None:
-            problems.append(f"{path} desaparece")
-        problems += workflow_problems(path, after)
-        if re.search(r":\s*[\"']?write\b|write-all", after or ""):
-            problems.append(f"{path} pide permisos de escritura")
+        if path.startswith(".github/"):
+            problems += workflow_problems(path, read(base, path), read(head, path))
+    problems += [f"{c}.py suplantaría al núcleo" for c in core if read(head, f"{c}.py") is not None]
     return problems
 
 
