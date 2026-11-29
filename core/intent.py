@@ -80,10 +80,15 @@ _LAST_VIDEO = re.compile(
     r"(?:(?:del canal )?de(?:l)? |from |by )?(?P<what>.+?)(?: en (?P<site>\S+))?"
 )
 _A_VIDEO = re.compile(
-    _WANTS + r"(?:en (?P<before>\S+) )?(?:un |una |algun |el |the |a )?(?P<size>corto |largo )?(?:video|videos)"
-    r"(?P<after> corto| largo)?(?: en (?P<mid>\S+))? (?:de |sobre |para |que explique |donde |about |on )?(?P<what>.+?)"
-    r"(?: en (?P<site>\S+))?"
+    _WANTS + r"(?:en (?P<before>\S+) )?(?:un|una|algun|a|some) (?P<size>corto |largo )?(?:video|videos)"
+    r"(?P<after> corto| largo)?(?: en (?P<mid>\S+))? (?:de |sobre |para |que explique |donde |about |on )?(?P<what>.+)"
 )
+# Un archivo, un canal o un control del reproductor: no es buscar un vídeo, y el nombre de un archivo no sale a ninguna web
+_NOT_A_VIDEO = re.compile(
+    r"\b(?:mi|mis|archivo|archivos|carpeta|descargas|escritorio|documentos|canal|canales|lista|listas|suscripciones|historial|"
+    r"pausa|pantalla|completa|volumen|comentarios|my|file|folder|channel|playlist|screen)\b"
+)
+_MEDIA_FILE = re.compile(r"\w\.(?:mp4|mkv|avi|mov|webm|mp3|wav|flac|m4a|ogg)\b", re.IGNORECASE)
 _IN_SITE = re.compile(_WANTS + r"(?:en (?P<before>\S+) (?P<a>.+)|(?P<b>.+) en (?P<site>\S+))")
 _SUPERLATIVE = re.compile(r"\bmas (?:visto|vista|popular|votado|antiguo|viejo)\b|\bmost (?:viewed|popular)\b")
 VIDEO_SITES = ("youtube", "vimeo", "dailymotion", "twitch")  # solo para «en X …» sin decir «vídeo»
@@ -198,6 +203,7 @@ class IntentGate:
         self._known_apps: dict[str, str] = {}
         self._web_hosts: set[str] = set()
         self._web_ok = False
+        self._elsewhere = False
         self._open_seen: list[str] = []
         self._referent: tuple[str, str] | None = (
             None  # ("app" | "web", nombre o dominio) de lo último de lo que se habló
@@ -211,7 +217,7 @@ class IntentGate:
         self._mandate = set()
         self._known_apps.clear()
         self._web_hosts.clear()
-        self._web_ok = False
+        self._web_ok = self._elsewhere = False
         self._referent = None
 
     def begin_turn(self, user_text: str) -> None:
@@ -311,16 +317,37 @@ class IntentGate:
         words = normalize(user_text)
         if self.is_compound(user_text) or _SUPERLATIVE.search(words) or self.looks(user_text):
             return None
+        if _NOT_A_VIDEO.search(words) and not _LAST_VIDEO.fullmatch(words):
+            return None
+        if _MEDIA_FILE.search(user_text) or _FILE_NAME.search(user_text):
+            return None
+
+        def told(what: str, *sites: str | None) -> tuple[str, str]:
+            """La consulta y el sitio: «en X» solo es una web si lo es; «en casa» o «en español» es parte de lo que se busca."""
+            site = next((s for s in sites if s), "")
+            head, _, tail = what.rpartition(" en ")
+            if not site and head and self._is_web(tail, user_text):
+                what, site = head, tail
+            return (what, site) if not site or self._is_web(site, user_text) else ("", "")
+
         if found := _LAST_VIDEO.fullmatch(words):
-            return {"consulta": found["what"], "sitio": found["site"] or "", "criterio": "ultimo", "duracion": ""}
+            what, site = told(found["what"], found["site"] if self._is_web(found["site"] or "", user_text) else None)
+            if found["site"] and not site:
+                what = f"{what} en {found['site']}"
+            return {"consulta": what, "sitio": site, "criterio": "ultimo", "duracion": ""}
         if found := _A_VIDEO.fullmatch(words):
+            what, site = told(found["what"], found["before"], found["mid"])
             size = (found["size"] or found["after"] or "").strip()
-            site = found["site"] or found["mid"] or found["before"] or ""
-            return {"consulta": found["what"], "sitio": site, "criterio": "mejor", "duracion": size}
+            return {"consulta": what, "sitio": site, "criterio": "mejor", "duracion": size} if what else None
         if (found := _IN_SITE.fullmatch(words)) and (found["before"] or found["site"]) in VIDEO_SITES:
             site = found["before"] or found["site"]
             return {"consulta": found["a"] or found["b"], "sitio": site, "criterio": "mejor", "duracion": ""}
         return None
+
+    @staticmethod
+    def _is_web(site: str, user_text: str) -> bool:
+        written = [normalize(m.group(0)) for m in WEB_ADDRESS.finditer(user_text)]
+        return bool(site) and (site in VIDEO_SITES or site in written)
 
     def image_named(self, user_text: str) -> str | None:
         """La imagen que nombra la pregunta («¿qué hay en la foto gato?» → «gato»); None si habla de lo copiado o de ninguna."""
@@ -519,6 +546,11 @@ class IntentGate:
         """¿Se está trabajando en una web en esta conversación?"""
         return self._web_ok or bool(self._web_hosts)
 
+    @property
+    def elsewhere(self) -> bool:
+        """¿Lo último que se abrió está en el navegador del usuario, donde browser.* no llega?"""
+        return self._elsewhere
+
     def app_name(self, app_id: str) -> str | None:
         """El nombre de una app que ya salió en la conversación (por su id), o None."""
         return self._known_apps.get(app_id)
@@ -551,6 +583,11 @@ class IntentGate:
                     self._known_apps[str(item["id"])] = str(item["nombre"])
                     if self._names_app(str(item["nombre"])):  # la nombró el usuario en su mensaje
                         self._referent = ("app", str(item["nombre"]))
+            return
+        if tool in ("browser.open", "web.site_search"):
+            self._elsewhere = data.get("abierto_en") == "navegador del sistema"
+        elif tool == "web.pick" or (tool == "web.open" and data.get("abierto_en") == "navegador del sistema"):
+            self._elsewhere = True  # está en el navegador del usuario: browser.* vería otra página
             return
         rule = self._config.tools.get(tool)
         if tool in OPEN_BY_NAME and data.get("id") and data.get("nombre"):  # abrió (o propuso) una app concreta

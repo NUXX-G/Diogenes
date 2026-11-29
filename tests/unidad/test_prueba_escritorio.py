@@ -128,7 +128,11 @@ async def test_se_abre_en_el_navegador_del_usuario_y_el_otro_se_cierra() -> None
 async def test_un_resultado_que_lleva_a_otra_web_no_se_abre(href: str) -> None:
     abierto: list[str] = []
     nav = Navegador(TREE.replace("/watch?v=es", href))
-    dicho = await Picker(Web(), nav, nada, "videos", abierto.append).pick("", "cómo hacer mochis")
+    await Picker(Web(), nav, nada, "videos", abierto.append).pick("", "cómo hacer mochis")
+    assert all(u.startswith("https://www.videos.com/watch?") for u in abierto)
+    solo = TREE[: TREE.index('- link "How to')].replace("/watch?v=es", href)  # y si es el único resultado, nada
+    abierto.clear()
+    dicho = await Picker(Web(), Navegador(solo), nada, "videos", abierto.append).pick("", "cómo hacer mochis")
     assert dicho["ok"] is False and abierto == []
 
 
@@ -246,3 +250,174 @@ def test_los_microfonos_salen_una_vez() -> None:
     filas = [(0, "Asignador de sonido", 2, "MME"), (1, "Micro USB", 1, "MME"), (2, "Altavoces", 0, "MME"),
              (13, "Micro USB", 1, "Windows WASAPI"), (45, "Micro USB", 1, "Windows WDM-KS")]  # fmt: skip
     assert usable(filas) == [(1, "Micro USB")]
+
+
+class Redirige(Pagina):
+    def __init__(self, tree: str, final: str) -> None:
+        super().__init__(tree)
+        self.final = final
+
+    async def goto(self, url: str) -> None:
+        self.url = self.final
+
+
+@pytest.mark.parametrize(
+    "final", ["https://malo.com/", "https://malo.com\\@www.videos.com/x", "http://www.videos.com:81/x"]
+)
+async def test_una_redireccion_del_mismo_sitio_a_otro_no_se_abre(final: str) -> None:
+    abierto: list[str] = []
+    nav = Navegador()
+    nav.pagina = Redirige(TREE, final)
+    dicho = await Picker(Web(), nav, nada, "videos", abierto.append).pick("", "cómo hacer mochis")
+    assert dicho["ok"] is False and abierto == []
+
+
+async def test_se_abre_la_direccion_a_la_que_se_llego_y_no_la_de_la_lista() -> None:
+    abierto: list[str] = []
+    nav = Navegador()
+    nav.pagina = Redirige(TREE, "https://www.videos.com/watch/final")
+    await Picker(Web(), nav, nada, "videos", abierto.append).pick("", "cómo hacer mochis")
+    assert abierto == ["https://www.videos.com/watch/final"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["https://malo.com\\@www.videos.com/x", "https://www.videos.com@malo.com/x", "https://a@www.videos.com/x", "https://www.videos.com:81/x",
+     "https://www.vídeos.com/x", "https://www.videos.com/\x01", "https://www.videos.com。malo.com/", "javascript:alert(1)//videos.com"],
+)  # fmt: skip
+def test_direcciones_que_no_son_lo_que_parecen(url: str) -> None:
+    assert Picker._foreign(url, "videos.com") is not None
+
+
+async def test_un_resultado_distinto_a_los_demas_no_gana() -> None:
+    trampa = (
+        TREE
+        + '- link "cómo hacer mochis hacer mochis 5 minutos" [ref=e6]:\n  - /url: /logout?x=1\n- generic: 999 M\n- generic: hace 1 h\n'
+    )
+    abierto: list[str] = []
+    await Picker(Web(), Navegador(trampa), nada, "videos", abierto.append).pick("", "cómo hacer mochis")
+    assert abierto == ["https://www.videos.com/watch?v=es"]
+
+
+@pytest.mark.parametrize(
+    "linea",
+    ['- link "1 minuto ' + "-" * 50_000 + 'x" [ref=e1]:\n  - /url: /w\n', "- generic: " + "9" * 200_000 + "\n", '- tab "' + "a" * 200_000 + "\n",
+     '- link "x 1 minuto" [ref=e1]:\n  - /url: /w\n- generic: hace ' + "9" * 9000 + " a\n", "- generic: x\n" * 300_000],
+)  # fmt: skip
+async def test_una_pagina_hostil_no_congela_nada(linea: str) -> None:
+    import time
+
+    started = time.perf_counter()
+    await Picker(Web(), Navegador(linea), nada, "videos", lambda _u: None).pick("", "mochis", "ultimo")
+    assert time.perf_counter() - started < 1.5
+
+
+async def test_dos_a_la_vez_no_se_pisan_y_uno_que_no_acaba_se_corta() -> None:
+    import asyncio
+
+    class Cuenta(Navegador):
+        dentro = maximo = 0
+
+        async def page(self) -> Pagina:
+            self.dentro += 1
+            self.maximo = max(self.maximo, self.dentro)
+            await asyncio.sleep(0.01)
+            return self.pagina
+
+        async def release(self) -> None:
+            self.dentro -= 1
+
+    nav = Cuenta()
+    picker = Picker(Web(), nav, nada, "videos", lambda _u: None)
+    await asyncio.gather(*(picker.pick("", "cómo hacer mochis") for _ in range(3)))
+    assert nav.maximo == 1
+
+    class Eterna(Pagina):
+        async def aria(self) -> str:
+            await asyncio.sleep(60)
+            return ""
+
+    lento = Navegador()
+    lento.pagina = Eterna(TREE)
+    picker = Picker(Web(), lento, nada, "videos", lambda _u: None, limit=0.05)
+    assert (await asyncio.wait_for(picker.pick("", "x"), 2))["ok"] is False and lento.sueltas == 1
+
+
+@pytest.mark.parametrize(
+    "orden",
+    ["abre el vídeo boda.mp4", "abre el vídeo de la boda", "abre el canal Hrom en youtube", "pon el vídeo en pantalla completa",
+     "pon el vídeo en pausa", "abre la lista de reproducción en youtube", "abre un vídeo de mis descargas", "pon un vídeo de la carpeta fotos",
+     "abre mis suscripciones en youtube"],
+)  # fmt: skip
+def test_ni_archivos_ni_canales_ni_controles_son_buscar_un_video(orden: str) -> None:
+    assert IntentGate.load().video_request(orden) is None
+
+
+@pytest.mark.parametrize(
+    ("orden", "consulta"),
+    [
+        ("pon un vídeo de cómo hacer pan en casa", "como hacer pan en casa"),
+        ("pon un vídeo de yoga en español", "yoga en espanol"),
+    ],
+)
+def test_en_casa_no_es_una_web(orden: str, consulta: str) -> None:
+    video = IntentGate.load().video_request(orden)
+    assert video and video["consulta"] == consulta and video["sitio"] == ""
+
+
+@pytest.mark.parametrize("tool", ["files.search", "files.open", "media.control", "browser.click", "ui.tree"])
+def test_solo_se_cambian_busquedas_y_aperturas(tool: str) -> None:
+    agent = Agent(None, Manos())  # type: ignore[arg-type]
+    wire = {tool.replace(".", "_"): tool, "web_pick": "web.pick"}
+    call = ToolCall(tool.replace(".", "_"), {"x": 1})
+    assert agent._straight(call, wire, [], "pon un vídeo de gatos") == call
+
+
+async def test_lo_abierto_en_tu_navegador_no_se_lee_ni_se_pulsa_en_el_otro() -> None:
+    hecho: list[str] = []
+
+    class Dos:
+        async def tools(self) -> list[ToolSpec]:
+            return [ToolSpec(n, "", {}) for n in ("web.open", "browser.snapshot", "browser.click", "browser.open")]
+
+        async def call(self, name: str, args: dict[str, Any]) -> str:
+            hecho.append(name)
+            donde = ', "abierto_en": "navegador del sistema"' if name == "web.open" else ""
+            return f'{{"ok": true, "url": "https://banco.es/", "pagina": "la vieja"{donde}}}'
+
+    class Guion:
+        def __init__(self) -> None:
+            self.pasos: list[tuple[str, dict[str, Any]]] = [("web_open", {"url": "https://banco.es"}), ("browser_snapshot", {}), ("browser_click", {"ref": "e1"}),
+                 ("browser_open", {"url": "https://banco.es"}), ("browser_snapshot", {})]  # fmt: skip
+
+        async def chat(self, messages: list[Message], tools: list[ToolSpec]) -> LLMResponse:
+            if not self.pasos:
+                return LLMResponse("Listo.")
+            name, args = self.pasos[0]
+            self.pasos = self.pasos[1:]
+            return LLMResponse("", (ToolCall(name, args),))
+
+    agent = Agent(Guion(), Dos(), confirm=None)
+    await agent.run("abre banco.es y dime qué pone")
+    assert hecho == ["web.open", "browser.open", "browser.snapshot"]
+
+
+async def test_dos_llamadas_a_la_vez_no_abren_dos_videos() -> None:
+    hecho: list[str] = []
+
+    class Mano:
+        async def tools(self) -> list[ToolSpec]:
+            return [ToolSpec(n, "", {}) for n in ("web.pick", "web.site_search", "apps.search")]
+
+        async def call(self, name: str, _args: dict[str, Any]) -> str:
+            hecho.append(name)
+            return '{"ok": true, "elegido": true, "mensaje": "He abierto «x»."}'
+
+    class Guion:
+        async def chat(self, messages: list[Message], tools: list[ToolSpec]) -> LLMResponse:
+            return LLMResponse(
+                "", (ToolCall("web_site_search", {"sitio": "a"}), ToolCall("apps_search", {"nombre": "b"}))
+            )
+
+    await Agent(Guion(), Mano()).run("pon un vídeo de gatos")
+    assert hecho == ["web.pick"]

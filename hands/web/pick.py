@@ -6,6 +6,7 @@ del texto que lo acompaña en el árbol de accesibilidad. Lo que pone en la pág
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import itertools
 import math
@@ -22,6 +23,8 @@ LENGTHS = {"corto": (0, 5 * 60), "largo": (20 * 60, 10**6)}
 REJECT = ("rechazar todo", "rechazar todas", "rechazar", "reject all", "decline", "solo necesarias", "only necessary")
 VIDEO_TABS = ("videos", "subidas", "uploads")
 MAX_ITEMS = 40
+MAX_LINE, MAX_LINES = 400, 6000  # una página hostil no puede congelar a hands, ni con él al pánico
+LIMIT_SECONDS = 45.0
 
 _LINK = re.compile(r'^\s*- link "(?P<name>(?:[^"\\]|\\.)*)"(?P<rest>.*)$')
 _URL = re.compile(r"^\s*- /url: (?P<url>\S+)")
@@ -30,14 +33,11 @@ _LASTS = re.compile(r"(\d+) (hora|hour|minuto|minute|segundo|second)s?", re.IGNO
 _TAIL = re.compile(
     r"[\s,|·-]*(?:\d+ (?:horas?|hours?|minutos?|minutes?|segundos?|seconds?)(?:,? (?:y |and )?)?)+\s*$", re.IGNORECASE
 )
-_COUNT = re.compile(
-    r"(?<![\w.,])(\d[\d.,]*)\s?(millones|million|mil|thousand|[MKk])?(?=[\s\"•·]|$)(?!\s?(?:a|d|h|m)\b)"
-)
 _VIEWS = re.compile(
     r"(\d[\d.,]*)\s?(millones|million|mil|thousand|[MKk])?(?: de)?\s(?:visualizaciones|vistas|views|reproducciones|plays)"
 )
 _AGE = re.compile(
-    r"(?:hace )?(\d+)\s?(segundos?|seconds?|min(?:utos?|utes?)?|horas?|hours?|h|d[ií]as?|days?|d|semanas?|sem|weeks?|w|"
+    r"(?:hace )?(\d{1,4})\s?(segundos?|seconds?|min(?:utos?|utes?)?|horas?|hours?|h|d[ií]as?|days?|d|semanas?|sem|weeks?|w|"
     r"mes(?:es)?|months?|mo|a[ñn]os?|years?|a|y)\b(?: ago)?"
 )
 _AGE_LINE = re.compile(r"hace \d|\d+ ?\w+ ago", re.IGNORECASE)
@@ -146,7 +146,12 @@ def _text_of(line: str) -> str:
     return "\n".join([*names, *([inline[1]] if inline else [])])
 
 
+def trimmed(tree: str) -> str:
+    return "\n".join(line[:MAX_LINE] for line in tree[: MAX_LINE * MAX_LINES].split("\n", MAX_LINES)[:MAX_LINES])
+
+
 def items(tree: str) -> list[Item]:
+    tree = trimmed(tree)
     lines = tree.splitlines()
     starts = []
     for i, line in enumerate(lines[:-1]):
@@ -165,7 +170,14 @@ def items(tree: str) -> list[Item]:
         channel = min(links[:3], key=len, default="")
         if all(f.href != href for f in found):
             found.append(Item(_TAIL.sub("", name).strip(), href, seconds, _views(text), _days(text), channel))
-    return found
+    return _same_kind(found)
+
+
+def _same_kind(found: list[Item]) -> list[Item]:
+    """Los enlaces con la forma de la mayoría («/watch», «/video»): uno suelto a «/logout» no es un resultado."""
+    shapes = [urlsplit(i.href).path.strip("/").split("/")[0] for i in found]
+    common = max(set(shapes), key=shapes.count, default="")
+    return [i for i, shape in zip(found, shapes, strict=True) if shape == common]
 
 
 def language(text: str) -> str:
@@ -210,7 +222,7 @@ def latest(found: list[Item]) -> Item | None:
 
 def channel_link(tree: str, who: str) -> str | None:
     """El enlace al canal o perfil que se llama como se pide (no un vídeo que lo mencione)."""
-    lines, wanted = tree.splitlines(), normalize(who)
+    lines, wanted = trimmed(tree).splitlines(), normalize(who)
     squeezed = wanted.replace(" ", "")
     scored: list[tuple[float, str]] = []
     for line, after in itertools.pairwise(lines):
@@ -230,7 +242,7 @@ def channel_link(tree: str, who: str) -> str | None:
 
 
 def tab_ref(tree: str, labels: tuple[str, ...]) -> str | None:
-    for line in tree.splitlines():
+    for line in trimmed(tree).splitlines():
         found = re.match(r'^\s*- (?:tab|link) "([^"]+)".*?\[ref=([\w-]+)\]', line)
         if found and normalize(found[1]) in labels:
             return found[2]
@@ -238,7 +250,7 @@ def tab_ref(tree: str, labels: tuple[str, ...]) -> str | None:
 
 
 def button_ref(tree: str, labels: tuple[str, ...]) -> str | None:
-    for line in tree.splitlines():
+    for line in trimmed(tree).splitlines():
         found = re.match(r"""^\s*- '?button "([^"]+)".*?\[ref=([\w-]+)\]""", line)
         if found and normalize(found[1]) in labels:
             return found[2]
@@ -263,9 +275,12 @@ class Page(Protocol):
 
 
 class Picker:
-    def __init__(self, web: Any, provider: Any, sleep: Any, default_site: str, show: Any = None) -> None:
+    def __init__(
+        self, web: Any, provider: Any, sleep: Any, default_site: str, show: Any = None, limit: float = LIMIT_SECONDS
+    ) -> None:
         """`show` abre la dirección elegida en el navegador del usuario; aquí solo se busca y se mira, sin ventana."""
         self._web, self._provider, self._sleep, self._site, self._show = web, provider, sleep, default_site, show
+        self._limit, self._one = limit, asyncio.Lock()
 
     async def _read(self, page: Page, enough: int = 1, tries: int = 8) -> tuple[str, list[Item]]:
         """La página, esperando a que cargue la lista y dos lecturas seguidas den lo mismo."""
@@ -310,7 +325,10 @@ class Picker:
                 "mensaje": "He buscado, pero entre los resultados no sé cuál es: elige tú en la página.",
             }
         if self._show is not None:
-            url = urljoin((await page.current())[0], chosen.href)
+            # se sigue primero sin cuentas: una redirección del propio sitio puede acabar en otro. Se abre a donde se llega.
+            if (problem := await self._go(page, chosen.href, here)) is not None:
+                return problem
+            url, _ = await page.current()
             if (problem := self._foreign(url, here)) is not None:
                 return problem
             self._show(url)
@@ -325,22 +343,33 @@ class Picker:
     @staticmethod
     def _done(chosen: Item, url: str, which: str) -> dict[str, Any]:
         how = "el más reciente que sale en su canal" if which == LATEST else "por tema, idioma, visitas y duración"
-        said = f"He abierto {described(chosen)}, {how}."
+        said = f"He abierto {described(chosen)}, {how}."  # visitas y título, según la propia página
         return {"ok": True, "elegido": True, "url": url, "titulo": chosen.name, "mensaje": said}
 
     @staticmethod
     def _foreign(url: str, here: str) -> dict[str, Any] | None:
-        if urlsplit(url).scheme in ("http", "https") and registrable(host_of(url)) == here:
-            return None
+        # lo que un navegador y `urlsplit` entienden distinto (\\, @, no ASCII…) no se discute: fuera
+        plain = url.isascii() and url.isprintable() and not re.search(r"[\\\s]", url)
+        if plain:
+            try:
+                parts = urlsplit(url)
+                odd = "@" in parts.netloc or parts.port is not None
+            except ValueError:
+                odd = True
+            if not odd and parts.scheme in ("http", "https") and here and registrable(host_of(url)) == here:
+                return None
         return {"ok": False, "mensaje": "Ese resultado lleva a otra web: no lo abro solo."}
 
     async def pick(self, site: str, query: str, which: str = BEST, length: str = "") -> dict[str, Any]:
-        try:
-            return await self._choose(site, query, which, length)
-        finally:
-            if self._show is not None:  # el navegador sin ventana no se queda abierto
-                with contextlib.suppress(Exception):
-                    await self._provider.release()
+        async with self._one:
+            try:
+                return await asyncio.wait_for(self._choose(site, query, which, length), self._limit)
+            except TimeoutError:
+                return {"ok": False, "mensaje": "La web tarda demasiado: lo dejo."}
+            finally:
+                if self._show is not None:  # el navegador sin ventana no se queda abierto
+                    with contextlib.suppress(Exception):
+                        await asyncio.wait_for(self._provider.release(), 10)
 
     async def _go(self, page: Page, href: str, here: str) -> dict[str, Any] | None:
         url = urljoin((await page.current())[0], href)
