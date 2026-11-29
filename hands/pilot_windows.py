@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import hashlib
 import struct
 import sys
@@ -66,12 +67,18 @@ def private(win: Win) -> bool:
     )
 
 
+class _Key(ctypes.Structure):
+    _fields_ = (("vk", ctypes.c_ushort), ("scan", ctypes.c_ushort), ("flags", ctypes.c_ulong), ("time", ctypes.c_ulong), ("extra", ctypes.c_void_p))  # fmt: skip
+
+
+class _Input(ctypes.Structure):
+    _fields_ = (("type", ctypes.c_ulong), ("key", _Key), ("pad", ctypes.c_ubyte * 8))
+
+
 class WindowsBody:
     def __init__(self, launch: Callable[[str], Awaitable[str]], untouchable: tuple[str, ...] = ()) -> None:
         if sys.platform != "win32":
             raise RuntimeError("Solo en Windows")
-        import ctypes
-
         self._c = ctypes
         self._u, self._g = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
         self._u.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
@@ -246,23 +253,11 @@ class WindowsBody:
             return
         c = self._c
 
-        class Key(c.Structure):
-            _fields_ = [
-                ("vk", c.c_ushort),
-                ("scan", c.c_ushort),
-                ("flags", c.c_ulong),
-                ("time", c.c_ulong),
-                ("extra", c.c_void_p),
-            ]
-
-        class Input(c.Structure):
-            _fields_ = [("type", c.c_ulong), ("key", Key), ("pad", c.c_ubyte * 8)]
-
         units = char.encode("utf-16-le")
         for i in range(0, len(units), 2):
             for flags in (4, 6):
-                item = Input(1, Key(0, int.from_bytes(units[i : i + 2], "little"), flags, 0, None))
-                self._u.SendInput(1, c.byref(item), c.sizeof(Input))
+                item = _Input(1, _Key(0, int.from_bytes(units[i : i + 2], "little"), flags, 0, None))
+                self._u.SendInput(1, c.byref(item), c.sizeof(_Input))
         time.sleep(0.008)
 
     async def key(self, combo: str) -> str:
