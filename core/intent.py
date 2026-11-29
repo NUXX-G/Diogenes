@@ -80,9 +80,10 @@ _FILE = re.compile(
     r"(?: llamado| que se llama)? (?P<name>.+)"
 )
 _FILE_NAME = re.compile(r"\w\.(?:txt|md|csv|log|json|srt|pdf|docx?|xlsx?|odt)\b", re.IGNORECASE)
+IMAGE_WORDS = frozenset({"foto", "fotografia", "imagen", "captura", "photo", "picture", "image", "screenshot"})
 # «¿qué hay en la foto playa?», «describe la imagen X»: mirar una imagen, no abrirla
 _LOOKS = re.compile(
-    r"(?:.*\b(?:que|quien|cuantos|cuantas|describe|describeme|mira|dime|lee|de que|what|describe|look)\b.*)?"
+    r"(?:.*\b(?:que|quien|cuantos|cuantas|cuanto|cuanta|describe|describeme|mira|dime|lee|de que|what|describe|look)\b.*)?"
     r"\b(?:foto|fotografia|imagen|captura|photo|picture|image|screenshot)\b.*"
 )
 _NOT_AN_APP = frozenset({"pagina", "web", "pantalla", "portapapeles", "pestana", "page", "screen", "clipboard"})
@@ -284,6 +285,19 @@ class IntentGate:
         asks = re.match(r"(?:oye |diogenes )*(?:que|quien|cuant|describe|dime|lee|de que|what|look)", words)
         wants_open = any(self.verb_root(w) in opening for w in words.split() if w not in ("dame", "quiero"))
         return bool(asks and _LOOKS.fullmatch(words)) and not wants_open
+
+    def image_named(self, user_text: str) -> str | None:
+        """La imagen que nombra la pregunta («¿qué hay en la foto gato?» → «gato»); None si habla de lo copiado o de ninguna."""
+        if not self.looks(user_text):
+            return None
+        words = normalize(user_text).split()
+        at = max(i for i, w in enumerate(words) if w in IMAGE_WORDS)
+        rest = words[at + 1 :]
+        if set(rest) & {"copiada", "copiado", "portapapeles", "clipboard", "copied"}:
+            return None
+        while rest and rest[0] in ("llamada", "de", "del", "la", "el", "que", "se", "llama", "called", "named"):
+            rest = rest[1:]
+        return " ".join(rest) or None
 
     def reads(self, user_text: str) -> tuple[str, str] | None:
         """Qué pide leer: ("archivo", nombre) o ("app", nombre de la ventana). None si no pide solo leer algo concreto."""
