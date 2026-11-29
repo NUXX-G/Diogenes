@@ -4,13 +4,20 @@ version = "0.1.0"
 description = "Asistente personal con IA local que controla el PC (modo personal)"
 requires-python = ">=3.12,<3.15"
 dependencies = [
+    "cryptography==50.0.2",
     "defusedxml==0.7.1",
     "httpx==0.28.1",
     "httpx2==2.16.0",
+    "keyring==25.7.0",
     "mcp==2.3.0",
     "playwright==1.64.1",
+    "psutil==7.2.2",
+    "pyotp==2.12.2",
     "python-dotenv==1.2.4",
     "rapidfuzz==3.14.6",
+    "segno==1.6.6",
+    "tzdata==2026.6 ; sys_platform == 'win32'",
+    "uiautomation==2.0.29 ; sys_platform == 'win32'",
     "uvicorn==0.54.0",
     "winrt-runtime==4.1.0 ; sys_platform == 'win32'",
     "winrt-windows-foundation==4!10.0.28000.2957 ; sys_platform == 'win32'",
@@ -20,6 +27,11 @@ dependencies = [
 ]
 
 [dependency-groups]
+voz = [
+    "faster-whisper==1.2.1",
+    "piper-tts==1.8.0 ; sys_platform != 'darwin' or python_version < '3.14'",
+    "sounddevice==0.5.6",
+]
 dev = [
     "hypothesis==6.170.23",
     "mutmut==3.9.0 ; sys_platform == 'linux'",
