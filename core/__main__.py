@@ -112,10 +112,15 @@ async def amain(*, voice: bool = False, overlay: bool = False, console: bool = T
     url = f"http://127.0.0.1:{os.environ.get('HANDS_MCP_PORT', '8765')}/mcp"
     try:
         llm = Models.load(on_note=print)
-        eyes = Eyes.load(dict(os.environ))
     except LLMError as exc:
         print(exc, file=sys.stderr)
         return 2
+
+    try:
+        eyes = Eyes.load(dict(os.environ))
+    except LLMError as exc:
+        eyes = None
+        print(f"AVISO: me quedo sin ver imágenes. {exc}")
 
     async def read() -> str:
         if not console:

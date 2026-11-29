@@ -30,6 +30,7 @@ PIXELS_PER_TOKEN = 1024  # 32 x 32; una pantalla 4K son unos 8100 tokens
 SPARE_TOKENS = 1500  # instrucciones, pregunta y respuesta
 CONTEXTS = (4096, 16384)  # cambiarlo recarga el modelo: solo dos tamaños
 MAX_ANSWER = 2000
+MAX_SEGMENTS = 2000  # un JPEG hostil puede traer millones
 KEEP_ALIVE = "2m"  # es grande: no se queda ocupando la gráfica que necesitan los demás
 MARK = VISION_MARK
 PROMPT = (
@@ -52,6 +53,11 @@ SPECS = (
 )
 
 
+def visible(text: str) -> str:
+    """Sin secuencias de control: lo que pone en una imagen no maneja la consola."""
+    return "".join(c for c in text if c.isprintable() or c == "\n")
+
+
 def image_size(data: bytes) -> tuple[int, int] | None:
     """Ancho y alto si es un PNG, JPEG o WebP de verdad (se mira el contenido, no la extensión)."""
     if data.startswith(b"\x89PNG\r\n\x1a\n") and data[12:16] == b"IHDR":
@@ -59,7 +65,7 @@ def image_size(data: bytes) -> tuple[int, int] | None:
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP" and len(data) >= 30:
         kind = data[12:16]
         if kind == b"VP8X":
-            return int.from_bytes(data[24:27], "little") + 1, int.from_bytes(data[27:30], "little") + 1
+            return _extended_webp(data)
         if kind == b"VP8L":
             bits = int.from_bytes(data[21:25], "little")
             return (bits & 0x3FFF) + 1, (bits >> 14 & 0x3FFF) + 1
@@ -69,9 +75,26 @@ def image_size(data: bytes) -> tuple[int, int] | None:
     return _jpeg_size(data) if data.startswith(b"\xff\xd8\xff") else None
 
 
+def _extended_webp(data: bytes) -> tuple[int, int] | None:
+    """El tamaño del lienzo, si la imagen de dentro mide lo mismo; las animadas y las que mienten, None."""
+    canvas = int.from_bytes(data[24:27], "little") + 1, int.from_bytes(data[27:30], "little") + 1
+    at = 30
+    for _ in range(20):
+        kind, size = data[at : at + 4], int.from_bytes(data[at + 4 : at + 8], "little")
+        if kind in (b"VP8 ", b"VP8L"):
+            inner = image_size(b"RIFF\0\0\0\0WEBP" + data[at : at + 40].ljust(30, b"\0"))
+            return canvas if inner == canvas else None
+        if kind not in (b"ALPH", b"ICCP"):
+            return None
+        at += 8 + size + size % 2
+    return None
+
+
 def _jpeg_size(data: bytes) -> tuple[int, int] | None:
     i = 2
-    while i + 9 < len(data) and data[i] == 0xFF:
+    for _ in range(MAX_SEGMENTS):
+        if i + 9 >= len(data) or data[i] != 0xFF:
+            break
         marker = data[i + 1]
         if marker == 0xFF:
             i += 1
@@ -107,7 +130,7 @@ class Eyes:
             raise LLMError("La visión solo funciona con un modelo de este equipo.")
         self.model = model
         self._url = base_url.rstrip("/")
-        self._client = client or httpx.AsyncClient(timeout=180.0)
+        self._client = client or httpx.AsyncClient(timeout=180.0, trust_env=False, follow_redirects=False)
         self.cpu_only: Callable[[], bool] = lambda: False
 
     @classmethod
@@ -154,7 +177,7 @@ class Eyes:
         if response.status_code >= 400:
             raise LLMError(f"El modelo de visión ha fallado ({response.status_code}).")
         try:
-            return str(response.json()["message"]["content"]).strip()[:MAX_ANSWER]
+            return visible(str(response.json()["message"]["content"])).strip()[:MAX_ANSWER]
         except (ValueError, KeyError, TypeError) as exc:
             raise LLMError("El modelo de visión ha contestado algo que no entiendo.") from exc
 
