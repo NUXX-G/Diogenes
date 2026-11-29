@@ -41,8 +41,11 @@ class Sesion:
     def answer(self, yes: bool) -> None:
         self.hecho.append(yes)
 
-    def submit(self, text: str) -> None:
+    def submit(self, text: str, *, spoken: bool = False) -> None:
         self.hecho.append(text)
+
+    def only_console(self, _text: str) -> bool:
+        return False
 
     def panic(self) -> None:
         self.hecho.append("pánico")

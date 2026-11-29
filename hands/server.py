@@ -7,7 +7,6 @@ Solo arranca con DIOGENES_MODE=personal: en modo clase no existe.
 from __future__ import annotations
 
 import asyncio
-import hmac
 import logging
 import os
 import sys
@@ -19,8 +18,7 @@ from typing import Any
 import uvicorn
 from dotenv import load_dotenv
 from mcp.server.mcpserver import MCPServer
-from starlette.responses import JSONResponse
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp
 
 from hands.actionlog import ActionLog
 from hands.apps import desktop, discovery, launcher
@@ -29,6 +27,7 @@ from hands.apps.index import AppIndex, cubre, ganador_por_uso, hay_ganador_claro
 from hands.apps.models import AppEntry, normalize
 from hands.apps.policy import LaunchPolicy
 from hands.apps.usage import UsageReader
+from hands.auth import TokenAuthMiddleware
 from hands.browser.rules import BrowserRules
 from hands.browser.service import BrowserService
 from hands.browser.session import DEFAULT_PORT, DEFAULT_PROFILE, BrowserSession
@@ -53,27 +52,6 @@ READY_TIMEOUT_SECONDS = 30.0  # lo que espera una herramienta de apps a que term
 MAX_OPCIONES = 3  # si hay que preguntar, nunca más de tres opciones
 DESKTOP_REFRESH_SECONDS = 1.0  # el escritorio se vuelve a leer al buscar, como mucho una vez por segundo
 PANIC_TOOL = "system.panic"
-
-
-class TokenAuthMiddleware:
-    """ASGI puro: rechaza toda petición HTTP sin el token correcto (comparación en tiempo constante)."""
-
-    def __init__(self, app: ASGIApp, token: str) -> None:
-        if not token:
-            raise ValueError("HANDS_MCP_TOKEN vacío: hands-mcp no arranca sin token")
-        self._app = app
-        self._token = token.encode()
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http":
-            headers = dict(scope["headers"])
-            sent = headers.get(b"authorization", b"")
-            expected_prefix = b"Bearer "
-            candidate = sent[len(expected_prefix) :] if sent.startswith(expected_prefix) else b""
-            if not hmac.compare_digest(candidate, self._token):
-                await JSONResponse({"error": "no autorizado"}, status_code=401)(scope, receive, send)
-                return
-        await self._app(scope, receive, send)
 
 
 async def _call(fn: Callable[..., dict[str, Any]], *args: Any) -> dict[str, Any]:

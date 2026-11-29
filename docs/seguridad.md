@@ -13,3 +13,14 @@ Damos control amplio, pero con estas reglas que no se negocian:
 - `hands-mcp` solo en `127.0.0.1`, con token. Nunca se expone a la red.
 - **Registro** de cada acción (qué herramienta, con qué argumentos y resultado) en `logs/`, sin capturas ni texto de formularios.
 - Las capturas de pantalla no se guardan en disco más allá de la llamada al modelo.
+
+## Núcleo conectado (`core/gate.py`)
+
+Toda herramienta que llama el agente pasa por `Guardian.perform` (`GuardedTools`), también atajos, recetas y vistas previas. Solo el pánico va directo. Se suma a lo anterior, no lo sustituye. Cómo decide, en `nucleo.md`; los niveles, en `configuracion/politicas.example.json` (`politicas.json` si existe).
+
+- **Segundo factor**: `/factor` en la consola. Lo pide apagar, reiniciar, lo desconocido y, después de leer algo de fuera (una web, una ventana, un archivo, títulos), enviar algo que no esté en la orden de ese turno o tocar un archivo que no salga de una búsqueda pedida. Sin él, eso se deniega. `/nuevo` empieza de cero.
+- **Lo que sale**: después de leer algo de fuera, a las manos llega lo que escribió el usuario, no el texto del modelo (`core/literal.py`), y ese turno no se aprende como receta.
+- **Los códigos solo se escriben en la consola**: ni por voz ni en el panel, y nunca llegan al modelo. Las rutinas no pueden aprobar nada.
+- **Comandos**: `/factor`, `/factor_nuevo <recuperación>`, `/bloquear`, `/desbloquear <recuperación>`, `/politicas [aceptar <código>]`, `/auditoria`.
+- Las rutas de red se rechazan sin mirarlas. `ui.*` no entra en navegadores, el Explorador, terminales ni editores conocidos, y solo escribe una línea.
+- Claves en el almacén de credenciales del sistema; si no hay uno seguro, Diogenes no arranca. Usuarios, bloqueo y auditoría, en `data/`.

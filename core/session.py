@@ -15,6 +15,7 @@ from typing import Any
 from core.agent import TOOL_LABELS, Agent, AgentResult
 from core.llm.base import LLMError
 from core.metrics import MetricsLog, describe
+from core.trust.identity import Channel
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +42,16 @@ class Unattended(str):
     """Una orden que se ejecuta sola (rutina): no hay nadie delante para confirmar."""
 
 
+class Spoken(str):
+    """Una orden oída por el micrófono."""
+
+
+def channel_of(line: str) -> Channel:
+    if isinstance(line, Unattended):
+        return Channel.ROUTINE
+    return Channel.LOCAL_VOICE if isinstance(line, Spoken) else Channel.LOCAL_TEXT
+
+
 class Session:
     def __init__(
         self,
@@ -52,7 +63,20 @@ class Session:
         commands: Sequence[Callable[[str], str | None]] = (),
         on_answer: Callable[[str], None] | None = None,
         on_state: Callable[[str, str], None] | None = None,
+        on_turn: Callable[[Channel, str], None] | None = None,
+        on_reset: Callable[[], None] | None = None,
+        on_panic: Callable[[], None] | None = None,
+        private: Callable[[str], Awaitable[str | None]] | None = None,
+        is_private: Callable[[str], bool] = lambda _line: False,
+        console: bool = True,
     ) -> None:
+        self._on_turn = on_turn  # de quién viene cada orden, para el núcleo de seguridad
+        self._on_reset = on_reset
+        self._on_panic = on_panic
+        self._private = private  # comandos de seguridad: solo desde la consola, y su respuesta no se dice en voz alta
+        self._is_private = is_private  # lo que nunca puede llegar al modelo, venga de donde venga
+        self._console = console
+        self._code: asyncio.Future[str] | None = None
         self._write = write
         self._metrics = metrics  # una línea JSON por turno en logs/
         self._show_metrics = show_metrics  # y otra legible en la consola
@@ -83,8 +107,22 @@ class Session:
         finally:
             self._answer = None
 
+    async def ask_code(self, question: str) -> str:
+        """Pide el segundo factor: la siguiente línea de la consola. No se dice, no se registra y no llega al modelo."""
+        if self._unattended or not self._console:  # no hay dónde escribirlo
+            return ""
+        self._code = asyncio.get_running_loop().create_future()
+        self._on_state("confirmar", "Escribe el código en la consola.")
+        self._write(f"  🔒 {question}")
+        try:
+            return await self._code
+        finally:
+            self._code = None
+
     def panic(self) -> None:
         """Cancela la tarea en curso, vacía la cola y suelta el navegador. Se puede llamar en cualquier momento."""
+        if self._on_panic is not None:
+            self._on_panic()
         dropped = 0
         while not self._queue.empty():
             self._queue.get_nowait()
@@ -109,6 +147,8 @@ class Session:
             self._write(f"Aviso: no he podido soltar el navegador ({type(exc).__name__}).")
 
     async def _run_one(self, agent: Agent, line: str) -> None:
+        if self._on_turn is not None:
+            self._on_turn(channel_of(line), str(line))
         self._current = asyncio.create_task(agent.run(str(line)))
         self._on_state("pensando", str(line))
         task = self._current
@@ -141,21 +181,36 @@ class Session:
                 return reply
         return agent.command(line)
 
-    def submit(self, line: str, *, unattended: bool = False) -> None:
+    def submit(self, line: str, *, unattended: bool = False, spoken: bool = False) -> None:
         """Encola una orden que no viene del teclado (voz, rutina). Con `unattended`, nadie puede confirmar nada."""
-        self._queue.put_nowait(Unattended(line) if unattended else line)
+        self._queue.put_nowait(Unattended(line) if unattended else Spoken(line) if spoken else line)
+
+    def only_console(self, line: str) -> bool:
+        """¿Es un código o un comando de seguridad escrito fuera de la consola? No se encola ni se enseña."""
+        return self._is_private(line) or (self._code is not None and not self._code.done())
 
     @property
     def waiting(self) -> bool:
         """¿Hay una pregunta esperando un sí o un no?"""
-        return self._answer is not None and not self._answer.done()
+        return any(f is not None and not f.done() for f in (self._answer, self._code))
 
     def answer(self, yes: bool) -> bool:
-        """Contesta a la pregunta pendiente, si la hay."""
+        """Contesta a la pregunta pendiente, si la hay. Un sí no vale como código; un no, sí lo rechaza."""
+        if self._code is not None and not self._code.done():
+            if not yes:
+                self._code.set_result("")
+            return not yes
         if self._answer is None or self._answer.done():
             return False
         self._answer.set_result(yes)
         return True
+
+    async def _secret(self, line: str) -> str | None:
+        assert self._private is not None
+        try:
+            return await self._private(line)
+        except Exception as exc:  # noqa: BLE001  (el almacén de credenciales puede fallar: la sesión sigue)
+            return f"No he podido: {type(exc).__name__}."
 
     def _say(self, text: str) -> None:
         self._write(text)
@@ -168,8 +223,12 @@ class Session:
             line = await self._queue.get()
             self._unattended = isinstance(line, Unattended)
             try:
-                if line.lower() == NUEVO:
+                if self._is_private(line):
+                    self._write("Eso se escribe en la consola.")
+                elif line.lower() == NUEVO:
                     agent.reset()
+                    if self._on_reset is not None:
+                        self._on_reset()
                     self._write("Conversación reiniciada.")
                 elif (reply := self._command(agent, line)) is not None:
                     self._say(reply)  # recetas, alias y modo enseñar: sin modelo, en orden con las tareas
@@ -192,6 +251,10 @@ class Session:
                 lowered = line.lower()
                 if lowered in PARAR_ALIAS:
                     self.panic()
+                elif self._code is not None and not self._code.done():
+                    self._code.set_result(line)
+                elif self._private is not None and (secret := await self._secret(line)) is not None:
+                    self._write(secret)
                 elif self._answer is not None and not self._answer.done():
                     self._answer.set_result(lowered in AFIRMA)
                 elif lowered in SALIR:

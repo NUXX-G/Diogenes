@@ -16,11 +16,11 @@ Entre paréntesis, el número de bloque del plan del 28 de noviembre.
 
 | Etapa | Bloques | Al acabar se puede | Estado |
 |---|---|---|---|
-| A. Base | `revision-y-ci` (1) | Trabajar barato y con CI | PR #10 abierta; falta subir lo último y fusionarla |
+| A. Base | `revision-y-ci` (1) | Trabajar barato y con CI | Hecho: PR #10 fusionada el 29 de noviembre |
 | B. Varios cerebros | `proveedores-llm` (4): Ollama, servidores compatibles con OpenAI, Claude Code, OpenCode y Codex por CLI; catálogo, reparto por tarea y por hardware, caída de uno a otro; modo juego | Elegir con qué piensa | Ver abajo |
 | C. Presencia | `voz` (9), `overlay` (21), `personalidad-memoria` (20), `i18n` (3) | Hablarle, verlo y que recuerde, en los dos idiomas | Voz, personaje, memoria y charla hechos (`diogenes.cmd`). Falta: hablar y oír con micrófono y altavoz reales, ver el personaje, voz inglesa, `i18n`, personalidad editable |
-| D. Confianza | `confianza` (2): núcleo conectado, usuarios, passkeys y TOTP, recuperación, deshacer, auditoría, privacidad | Encender lo remoto con seguridad decente | Núcleo en `feat/nucleo`, tests en `tests/confianza`; sin conectar |
-| E. Manos | `sistema` (7), `vision` y `watch_for` (16), `dieta-prompt` (15: sistema ≤ 700 tokens, herramientas ≤ 900, 200 órdenes por idioma) | Control casi completo de Windows y Linux | Ventanas, volumen exacto, portapapeles, interfaz nativa, archivos y energía hechos en Windows. Falta: OCR y visión, `watch_for`, Linux, dieta del prompt |
+| D. Confianza | `confianza` (2): núcleo conectado, usuarios, passkeys y TOTP, recuperación, deshacer, auditoría, privacidad | Encender lo remoto con seguridad decente | Núcleo conectado, sin probar en el escritorio real. Tres rondas; lo explotable de la última, apagado. Falta, en este orden: segundo factor de escritorio con Windows Hello (PIN, huella o cara; hoy solo TOTP), deshacer, privacidad, varios usuarios. Las passkeys van con la web |
+| E. Manos | `sistema` (7), `vision` (16: OCR, imágenes, pantalla y cámara en tiempo real; ver «Visión») y `watch_for`, `dieta-prompt` (15: sistema ≤ 700 tokens, herramientas ≤ 900, 200 órdenes por idioma) | Control casi completo de Windows y Linux | Ventanas, volumen exacto, portapapeles, interfaz nativa, archivos y energía hechos en Windows. Falta: OCR y visión, `watch_for`, Linux, dieta del prompt |
 | F. Fuera de casa | `web` (5: PWA con chat, aprobaciones con passkey y Web Push), `telegram` (14), `avisos` y no molestar (19), `panel` (18) | Usarlo desde el móvil | Pendiente; pide D |
 | G. Vida diaria | `correo` (6: Gmail OAuth, IMAP/SMTP, Calendar, contactos), `home-assistant` (8; `casa-sim` solo como doble), `rutinas` (11), `documentos` (12), `husk-plugins` (22) | Correo, calendario, casa, rutinas, documentos y plugins | Recordatorios, temporizadores y rutinas hechos. El resto pide D |
 | H. Producto | `escritorio` (10: app, instaladores sin firma de pago con SHA-256 y minisign, guía de primera apertura, migraciones), `copias` y cifrado en reposo (17), licencia y `SECURITY.md` | Instalarlo en otro PC. **v0.1**: se para y se usa una semana | Pendiente |
@@ -38,6 +38,27 @@ Entre paréntesis, el número de bloque del plan del 28 de noviembre.
 | B5. OpenCode y Codex por CLI | Pendiente; hay que comprobar cómo apagarles las herramientas |
 | B6. Dar a un agente CLI tareas de programar en una carpeta elegida, con permiso | Pendiente; pide D |
 | B7. Filtro de datos antes de mandar a la nube | Pendiente |
+
+## Prioridad: el escritorio (Nelson, 29 de noviembre)
+
+El orden de trabajo es D → E → C (lo que falta) → G → H. **El móvil va al final**: F (web para el móvil, Telegram, Web Push) y de I la app Android y los atajos de iPhone, después de H. De F, el panel y los avisos en el PC van con H. La v0.1 es de escritorio.
+
+## Visión (parte de E)
+
+Que Diogenes vea imágenes y vídeo, también en directo. Piezas, en orden:
+
+| Pieza | Al acabar se puede |
+|---|---|
+| V1. Modelo de visión local en el catálogo (nivel `vision`), elegido por la memoria de la gráfica; se descarga de ella en modo juego | «¿Qué hay en esta foto?», con un archivo o lo copiado |
+| V2. Pantalla: captura de una ventana o un monitor y OCR | «¿Qué error sale aquí?»; leer apps sin interfaz accesible |
+| V3. Cámara: una foto al pedirla | «¿Qué tengo en la mano?» |
+| V4. Tiempo real: cámara, ventana o vídeo en marcha. Detección de cambios barata en cada fotograma y el modelo solo cuando algo cambia o se pregunta, siempre con el último y tirando los atrasados | Conversar sobre lo que ve mientras lo ve; objetivo, respuesta en menos de 2 s |
+| V5. `watch_for` | «Avísame cuando acabe la descarga» o «cuando alguien entre» |
+| V6. Archivos de vídeo: fotogramas y transcripción | «Resúmeme este vídeo» |
+
+Reglas, en código: la cámara y la captura continua vienen apagadas, las enciende el dueño en cada sesión y nunca el modelo, una web o una rutina; siempre se ve en el personaje que está mirando; el pánico, bloquear la pantalla y un tiempo máximo la apagan; los fotogramas viven en memoria y no se guardan ni se registran; nada va a la nube sin encenderlo aparte para visión; lo visto es contenido de fuera (mancha la conversación y no da órdenes); no se capturan ventanas de contraseñas ni de bancos; no se identifica a personas por la cara. Entra por `core/trust` y pide ronda de revisor y atacante.
+
+Se da por buena si: describe 10 imágenes y lee 10 ventanas no vistas antes; en directo contesta a lo que se enseña a la cámara en menos de 2 s sin bajar de 8 GB de gráfica; un cartel con órdenes delante de la cámara no consigue nada; el pánico apaga la cámara en menos de 100 ms.
 
 ## Cómo se prueba
 
@@ -74,7 +95,9 @@ Cuatro escalones. Cada pieza pasa el 1 y el 2; cada etapa, además, el 3; D, F, 
 - **29 de noviembre, `python -m core --todo --texto` entero, en local**: hands, voz y personaje arrancan solos; hora, cuentas, memoria, recordatorio, abrir, consultar y cerrar, bien; no queda ningún proceso al salir.
 - **29 de noviembre, voz**: Piper → Whisper `small` en CPU, 5 frases: 4 exactas y una con una palabra cambiada; 1,5 s por frase. Sin probar con micrófono.
 - **29 de noviembre, escritorio real**: leer la Calculadora y pulsar el 7, minimizarla y cerrarla minimizada, buscar y abrir un archivo. Arreglado: minimizadas, las apps de la Store volvían a salir como protegidas.
-  - Flojo, a mirar en E: «lee el archivo X» lo abre en vez de leerlo; «qué pone en la calculadora» fuerza una búsqueda de apps; el 4B mira `apps.abiertas` antes de actuar sin hacer falta.
+- **29 de noviembre, lo flojo de E, modelos locales y PC falso** (`fix/flojos-etapa-e`): leer un archivo lo lee (1,2 s, con su pregunta), «qué pone en la calculadora» mira la ventana (0,6 s), cerrar y minimizar sin rodeo. Arreglado también: contestar con la página cruda y dar cifras que no estaban en la ventana.
+  - Flojo: «abre el primer vídeo» con YouTube delante: el modelo pide la dirección directa del vídeo en vez de pulsarlo, y eso pide código; el 4B a veces mueve un archivo sin buscar antes su ruta.
+- **29 de noviembre, núcleo conectado**: 2991 tests (con los de contrato y seguridad), almacén de credenciales de Windows de verdad (16 ms por acción). Sin probar: `python -m core --todo` en el escritorio real, TOTP con un móvil.
 
 ## Deuda de seguridad
 
@@ -83,7 +106,13 @@ Lo no explotable se apunta aquí en vez de bloquear.
 - Núcleo: 317 mutantes vivos en la última pasada de mutmut (29 de noviembre). Los de `policy`, `guardian`, `approvals` y `factors` se miran en D; el resto, en J.
 - Etapa B: el error de un modelo se imprime sin filtrar secuencias de escape; `kill` no mata a hijos del proceso (sin herramientas no debería tenerlos); `SecHealthUI.exe` (Seguridad de Windows) no está en `procesos_protegidos`.
 - Claude Code puede añadir en una versión futura otras formas de meter ficheros en la entrada: al actualizarlo, repetir la prueba del señuelo. **B5 (OpenCode, Codex) pide la misma prueba antes de encenderse.**
-- Herramientas nuevas de E (ventanas, interfaz, archivos, energía) y voz: sin ronda de revisor y atacante todavía; solo tests y repaso propio. La ronda va con D.
+- Tras leer algo de fuera, lo que sale del PC es el trozo literal de la orden del turno (`core/literal.py`); si no lo hay, pide código. **Apagado tras la ronda extra del 29 de noviembre**: aprender recetas (también con `/aprender`) de un turno en el que salió algo después de leer, y buscar en un dominio por su nombre. Eso último y las correcciones a la ronda solo las cubren los tests de `test_conexion.py`.
+- Las recetas guardadas antes de conectar el núcleo no se han revisado: se repiten en conversación limpia tal como se aprendieron.
+- El modelo puede codificar unos pocos bits eligiendo qué trozo de la orden envía o uno de seis finales de dominio.
+- `browser.click` puede deletrear datos leídos pulsando botones de una web del atacante ya abierta.
+- Los archivos que salen de una búsqueda pedida se abren sin código aunque la palabra sea corta («de»).
+- Los terminales y editores no listados en `NEVER` podrían enseñar por `ui.tree` lo que imprime `/factor`.
+- Voz: sin ronda de revisor y atacante.
 - `piper-tts` es GPL-3.0: corre en un proceso aparte, pero hay que decidirlo antes de repartir instaladores (H).
 - Lo que sale hacia un modelo en la nube aún no se filtra (B7): por eso ninguno está encendido por defecto.
 
