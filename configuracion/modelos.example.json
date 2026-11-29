@@ -1,5 +1,6 @@
 {
   "nube": false,
+  "vision": "hf.co/Qwen/Qwen3-VL-4B-Instruct-GGUF:Q4_K_M",
   "orden": ["mediano", "grande", "pequeno"],
   "niveles": {
     "pequeno": ["pequeno", "mediano"],
