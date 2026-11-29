@@ -222,6 +222,10 @@ class Models:
         return "Modo juego: suelto la gráfica y pienso con la CPU." if on else "Fuera del modo juego."
 
     @property
+    def gaming(self) -> bool:
+        return self._game
+
+    @property
     def last(self) -> str:
         return self._last
 

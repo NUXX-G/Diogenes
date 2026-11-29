@@ -17,11 +17,15 @@ Confirm = Callable[[str, dict[str, Any]], Awaitable[bool]]
 
 CONFIG_DIR = Path("configuracion")
 # Siempre piden confirmación, aunque un confirmaciones.json antiguo o recortado no las liste.
-ALWAYS_CONFIRM = frozenset({"apps.force_close", "files.move", "files.trash", "files.read", "clipboard.read"})
+ALWAYS_CONFIRM = frozenset(
+    {"apps.force_close", "files.move", "files.trash", "files.read", "clipboard.read", "files.look", "clipboard.look"}
+)
 IRREVERSIBLE_REASONS = {
     "apps.force_close": "forzar el cierre pierde los cambios sin guardar",
     "clipboard.read": "lo copiado puede ser privado",
     "files.read": "lo que pone puede ser privado",
+    "clipboard.look": "lo copiado puede ser privado",
+    "files.look": "la imagen puede ser privada",
     "files.move": "mueve un archivo tuyo",
     "files.trash": "tira un archivo tuyo",
 }

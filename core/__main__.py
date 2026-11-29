@@ -30,6 +30,9 @@ from core.reminders import Reminders
 from core.session import Session
 from core.toolsets import ToolSelector
 from core.trust.policy import PolicyError
+from core.vision import Eyes, VisionTools
+from hands.files import Files
+from hands.system.clipimage import read_image
 
 hands = Hands()
 
@@ -113,6 +116,12 @@ async def amain(*, voice: bool = False, overlay: bool = False, console: bool = T
         print(exc, file=sys.stderr)
         return 2
 
+    try:
+        eyes = Eyes.load(dict(os.environ))
+    except LLMError as exc:
+        eyes = None
+        print(f"AVISO: me quedo sin ver imágenes. {exc}")
+
     async def read() -> str:
         if not console:
             await asyncio.Event().wait()  # sin consola: se habla o se escribe en el personaje
@@ -143,6 +152,8 @@ async def amain(*, voice: bool = False, overlay: bool = False, console: bool = T
             word, rest = split_command(line)
             return await gate.unlock(rest) if word == "/desbloquear" else gate.command(line)
 
+        if eyes is not None:
+            eyes.cpu_only = lambda: llm.gaming
         session = Session(
             print,
             on_turn=gate.begin,
@@ -165,7 +176,7 @@ async def amain(*, voice: bool = False, overlay: bool = False, console: bool = T
 
         agent = Agent(
             llm,
-            GuardedTools(tools, gate),
+            GuardedTools(VisionTools(tools, eyes, Files(Path.home()), read_image), gate),
             confirm=session.confirm,
             on_step=show_step,
             toolset=ToolSelector.load(os.environ.get("DIOGENES_HERRAMIENTAS", "todas")),
@@ -209,6 +220,8 @@ async def amain(*, voice: bool = False, overlay: bool = False, console: bool = T
             hotkey.stop()
             await presence.stop()
             await llm.aclose()
+            if eyes is not None:
+                await eyes.aclose()
     return 0
 
 
