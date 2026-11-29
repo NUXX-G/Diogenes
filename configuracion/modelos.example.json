@@ -1,0 +1,17 @@
+{
+  "nube": false,
+  "orden": ["mediano", "grande", "pequeno"],
+  "niveles": {
+    "pequeno": ["pequeno", "mediano"],
+    "medio": ["mediano", "grande"],
+    "grande": ["grande", "mediano"]
+  },
+  "modelos": {
+    "pequeno": { "tipo": "ollama", "modelo": "qwen3:1.7b", "contexto": 4096 },
+    "mediano": { "tipo": "ollama" },
+    "grande": { "tipo": "ollama", "modelo": "qwen3:8b", "vram_gb": 6 },
+    "lmstudio": { "tipo": "openai", "url": "http://127.0.0.1:1234/v1", "modelo": "qwen3-8b" },
+    "claude": { "tipo": "claude", "modelo": "haiku" },
+    "groq": { "tipo": "openai", "url": "https://api.groq.com/openai/v1", "modelo": "PON_AQUI_EL_MODELO", "clave_en": "GROQ_API_KEY" }
+  }
+}

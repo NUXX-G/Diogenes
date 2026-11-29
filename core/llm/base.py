@@ -60,3 +60,10 @@ class WarmableLLM(Protocol):
     """Un proveedor que sabe precargar el modelo y un prefijo del prompt sin generar una respuesta entera."""
 
     async def warm(self, messages: list[Message], tools: list[ToolSpec]) -> LLMResponse: ...
+
+
+@runtime_checkable
+class LeveledLLM(Protocol):
+    """Un proveedor con modelos de varios tamaños: se le dice cuánto modelo pide la siguiente llamada."""
+
+    def use_level(self, level: str) -> None: ...

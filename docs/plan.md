@@ -18,11 +18,11 @@ Entre paréntesis, el número de bloque del plan del 28 de noviembre.
 |---|---|---|---|
 | A. Base | `revision-y-ci` (1) | Trabajar barato y con CI | PR #10 abierta; falta subir lo último y fusionarla |
 | B. Varios cerebros | `proveedores-llm` (4): Ollama, servidores compatibles con OpenAI, Claude Code, OpenCode y Codex por CLI; catálogo, reparto por tarea y por hardware, caída de uno a otro; modo juego | Elegir con qué piensa | Ver abajo |
-| C. Presencia | `voz` (9), `overlay` (21), `personalidad-memoria` (20), `i18n` (3) | Hablarle, verlo y que recuerde, en los dos idiomas | Pendiente |
+| C. Presencia | `voz` (9), `overlay` (21), `personalidad-memoria` (20), `i18n` (3) | Hablarle, verlo y que recuerde, en los dos idiomas | Voz, personaje, memoria y charla hechos (`diogenes.cmd`). Falta: hablar y oír con micrófono y altavoz reales, ver el personaje, voz inglesa, `i18n`, personalidad editable |
 | D. Confianza | `confianza` (2): núcleo conectado, usuarios, passkeys y TOTP, recuperación, deshacer, auditoría, privacidad | Encender lo remoto con seguridad decente | Núcleo en `feat/nucleo`, tests en `tests/confianza`; sin conectar |
-| E. Manos | `sistema` (7), `vision` y `watch_for` (16), `dieta-prompt` (15: sistema ≤ 700 tokens, herramientas ≤ 900, 200 órdenes por idioma) | Control casi completo de Windows y Linux | Pendiente |
+| E. Manos | `sistema` (7), `vision` y `watch_for` (16), `dieta-prompt` (15: sistema ≤ 700 tokens, herramientas ≤ 900, 200 órdenes por idioma) | Control casi completo de Windows y Linux | Ventanas, volumen exacto, portapapeles, interfaz nativa, archivos y energía hechos en Windows. Falta: OCR y visión, `watch_for`, Linux, dieta del prompt |
 | F. Fuera de casa | `web` (5: PWA con chat, aprobaciones con passkey y Web Push), `telegram` (14), `avisos` y no molestar (19), `panel` (18) | Usarlo desde el móvil | Pendiente; pide D |
-| G. Vida diaria | `correo` (6: Gmail OAuth, IMAP/SMTP, Calendar, contactos), `home-assistant` (8; `casa-sim` solo como doble), `rutinas` (11), `documentos` (12), `husk-plugins` (22) | Correo, calendario, casa, rutinas, documentos y plugins | Pendiente; pide D |
+| G. Vida diaria | `correo` (6: Gmail OAuth, IMAP/SMTP, Calendar, contactos), `home-assistant` (8; `casa-sim` solo como doble), `rutinas` (11), `documentos` (12), `husk-plugins` (22) | Correo, calendario, casa, rutinas, documentos y plugins | Recordatorios, temporizadores y rutinas hechos. El resto pide D |
 | H. Producto | `escritorio` (10: app, instaladores sin firma de pago con SHA-256 y minisign, guía de primera apertura, migraciones), `copias` y cifrado en reposo (17), licencia y `SECURITY.md` | Instalarlo en otro PC. **v0.1**: se para y se usa una semana | Pendiente |
 | I. Todos los dispositivos | `nodos` (13: demonio en Rust, cerebro en el servidor, actualizaciones firmadas), `app-android` (23), `atajos-iphone` (24), `macos` (25) | Servidor, VPS, móvil y Mac | Pendiente; pide D |
 | J. Seguridad a fondo | Todo lo anterior: atacantes, fuzzing, mutación, nodos y canales robados | Confiar en ello | Pendiente; se alimenta de «Deuda de seguridad» |
@@ -31,10 +31,10 @@ Entre paréntesis, el número de bloque del plan del 28 de noviembre.
 
 | Pieza | Estado |
 |---|---|
-| B1. Servidores compatibles con OpenAI (locales, LAN y nube) | Pendiente |
-| B2. Claude Code por CLI, con la sesión del dueño y sin herramientas propias | Pendiente |
-| B3. Catálogo `configuracion/modelos.json`, caída de un modelo a otro y `/modelo` | Pendiente |
-| B4. Reparto por tarea y por hardware (GPU), modo juego | Pendiente |
+| B1. Servidores compatibles con OpenAI (locales, LAN con https y nube) | Hecho; probado con dobles, sin probar con un servidor real |
+| B2. Claude Code por CLI, con la sesión del dueño y sin herramientas propias | Hecho y probado de verdad |
+| B3. Catálogo `configuracion/modelos.json`, caída de un modelo a otro y `/modelo` | Hecho; caída y pánico probados de verdad |
+| B4. Reparto por tarea y por hardware (GPU), modo juego | Hecho y probado con los tres modelos: script → 1,7B (saludos) → 4B (una acción) → 8B (varios pasos, explicar, redactar). Modo juego (`/juego`): sin probar |
 | B5. OpenCode y Codex por CLI | Pendiente; hay que comprobar cómo apagarles las herramientas |
 | B6. Dar a un agente CLI tareas de programar en una carpeta elegida, con permiso | Pendiente; pide D |
 | B7. Filtro de datos antes de mandar a la nube | Pendiente |
@@ -64,13 +64,27 @@ Cuatro escalones. Cada pieza pasa el 1 y el 2; cada etapa, además, el 3; D, F, 
 
 ### Pruebas reales hechas
 
-Ninguna todavía con este plan.
+- **29 de noviembre, etapa B, Windows 11, Claude Haiku por CLI** (modelo → hands real): «abre la calculadora» 2,6 s, «¿está abierta?» 3,0 s, «cierra la calculadora» 2,9 s, «busca mochis en YouTube» 10,7 s; cada una, una llamada (7.700-8.500 tokens; crece con el historial). Servidor OpenAI apagado → sigue Claude. Cancelar una llamada a Claude: 22 ms.
+  - Encontrado y arreglado: las apps de la Store (Calculadora, Fotos…) salían como «proceso protegido» y no se podían cerrar.
+  - Encontrado en la revisión, reproducido con un señuelo y arreglado: Claude Code adjuntaba los ficheros de las `@ruta` que trajera una web.
+  - Pendiente de la etapa: un servidor OpenAI de verdad y `/parar` a mano por el CLI.
+  - «Qué vídeos salen» contesta, pero `_grounded` avisa por entrecomillar una aclaración suya: ruido, a mirar en E.
+
+- **29 de noviembre, modelos locales** (Ryzen 9, 32 GB, RTX 5060 de 8 GB; `qwen3` 1.7b, 4b-instruct y 8b en Ollama). En caliente: charla 0,3 s, abrir/cerrar/preguntar 0,4-0,8 s, dos órdenes encadenadas 1,7 s, «el vídeo más visto del canal» 5,0 s (PC falso). Cambiar de modelo cuesta 7-10 s y la primera carga desde disco, hasta 80 s: por eso un 8B recién usado hace también lo pequeño durante 60 s. El 8B ocupa 6,2 GB y cabe entero en la gráfica.
+- **29 de noviembre, `python -m core --todo --texto` entero, en local**: hands, voz y personaje arrancan solos; hora, cuentas, memoria, recordatorio, abrir, consultar y cerrar, bien; no queda ningún proceso al salir.
+- **29 de noviembre, voz**: Piper → Whisper `small` en CPU, 5 frases: 4 exactas y una con una palabra cambiada; 1,5 s por frase. Sin probar con micrófono.
+- **29 de noviembre, escritorio real**: leer la Calculadora y pulsar el 7, minimizarla y cerrarla minimizada, buscar y abrir un archivo. Arreglado: minimizadas, las apps de la Store volvían a salir como protegidas.
+  - Flojo, a mirar en E: «lee el archivo X» lo abre en vez de leerlo; «qué pone en la calculadora» fuerza una búsqueda de apps; el 4B mira `apps.abiertas` antes de actuar sin hacer falta.
 
 ## Deuda de seguridad
 
 Lo no explotable se apunta aquí en vez de bloquear.
 
 - Núcleo: 317 mutantes vivos en la última pasada de mutmut (29 de noviembre). Los de `policy`, `guardian`, `approvals` y `factors` se miran en D; el resto, en J.
+- Etapa B: el error de un modelo se imprime sin filtrar secuencias de escape; `kill` no mata a hijos del proceso (sin herramientas no debería tenerlos); `SecHealthUI.exe` (Seguridad de Windows) no está en `procesos_protegidos`.
+- Claude Code puede añadir en una versión futura otras formas de meter ficheros en la entrada: al actualizarlo, repetir la prueba del señuelo. **B5 (OpenCode, Codex) pide la misma prueba antes de encenderse.**
+- Herramientas nuevas de E (ventanas, interfaz, archivos, energía) y voz: sin ronda de revisor y atacante todavía; solo tests y repaso propio. La ronda va con D.
+- `piper-tts` es GPL-3.0: corre en un proceso aparte, pero hay que decidirlo antes de repartir instaladores (H).
 - Lo que sale hacia un modelo en la nube aún no se filtra (B7): por eso ninguno está encendido por defecto.
 
 ## Detalle de los bloques (plan del 28 de noviembre)

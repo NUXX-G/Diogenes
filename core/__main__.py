@@ -10,18 +10,25 @@ import sys
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
-from core.agent import PANIC_TOOL, Agent, Step
+from core import instant
+from core.agent import PANIC_TOOL, TOOL_LABELS, Agent, Step
+from core.app import Hands, Presence
 from core.hotkey import HotkeyListener, load_combo
 from core.llm.base import LLMError
-from core.llm.ollama import OllamaProvider
-from core.mcp_client import connect_hands
+from core.llm.catalog import Models
+from core.mcp_client import McpTools, connect_hands
+from core.memory import Memory
 from core.metrics import MetricsLog
 from core.recipes import RecipeStore
+from core.reminders import Reminders
 from core.session import Session
 from core.toolsets import ToolSelector
+
+hands = Hands()
 
 
 def format_step(step: Step) -> str:
@@ -60,7 +67,34 @@ async def _preload(agent: Agent) -> None:
         print(f"\n(modelo precargado en {seconds:.0f} s)")
 
 
-async def amain() -> int:
+async def _connect(stack: AsyncExitStack, url: str, token: str, patience: float) -> McpTools:
+    """Conecta con hands-mcp; si lo acaba de lanzar este proceso, le da tiempo a arrancar."""
+    limit = asyncio.get_running_loop().time() + patience
+    while patience and asyncio.get_running_loop().time() < limit:
+        try:
+            _, writer = await asyncio.open_connection("127.0.0.1", urlsplit(url).port)
+            writer.close()
+            break
+        except OSError:
+            await asyncio.sleep(0.2)
+    tools = await connect_hands(stack, url, token)
+    await tools.tools()  # falla ya si hands-mcp no está o el token es otro
+    return tools
+
+
+async def _alarms(reminders: Reminders, session: Session, tell: Callable[[str], None]) -> None:
+    """Cada segundo mira qué toca: los avisos se dicen y las rutinas se encolan como órdenes."""
+    while True:
+        for job in reminders.due():
+            if job.order:
+                tell(f"⏰ Rutina n.º {job.id}: {job.text}")
+                session.submit(job.text, unattended=True)
+            else:
+                tell(f"⏰ {job.text}")
+        await asyncio.sleep(1)
+
+
+async def amain(*, voice: bool = False, overlay: bool = False, console: bool = True) -> int:
     mode = os.environ.get("DIOGENES_MODE", "clase")
     if mode != "personal":
         print("El control del PC solo funciona con DIOGENES_MODE=personal (ver .env.example).", file=sys.stderr)
@@ -71,19 +105,24 @@ async def amain() -> int:
         return 2
     url = f"http://127.0.0.1:{os.environ.get('HANDS_MCP_PORT', '8765')}/mcp"
     try:
-        llm = OllamaProvider.from_env()
+        llm = Models.load(on_note=print)
     except LLMError as exc:
         print(exc, file=sys.stderr)
         return 2
 
     async def read() -> str:
+        if not console:
+            await asyncio.Event().wait()  # sin consola: se habla o se escribe en el personaje
         return await asyncio.to_thread(input, "> ")
 
-    recipes = RecipeStore(Path(os.environ.get("DIOGENES_DB_PATH", "data/diogenes.db")))
+    presence = Presence(voice=voice, overlay=overlay)
+
+    db = Path(os.environ.get("DIOGENES_DB_PATH", "data/diogenes.db"))
+    recipes = RecipeStore(db)
+    memory, reminders = Memory(db), Reminders(db)
     async with AsyncExitStack() as stack:
         try:
-            tools = await connect_hands(stack, url, token)
-            await tools.tools()  # falla ya si hands-mcp no está o el token es otro
+            tools = await _connect(stack, url, token, 60.0 if hands.alive else 0.0)
         except Exception as exc:  # noqa: BLE001
             print(
                 f"No puedo conectar con hands-mcp en {url} ({type(exc).__name__}).\n"
@@ -93,24 +132,33 @@ async def amain() -> int:
             return 1
         session = Session(
             print,
+            on_answer=presence.say,
+            on_state=presence.state,
             release=lambda: tools.call(PANIC_TOOL, {}),
             metrics=MetricsLog(Path("logs")),
             show_metrics=os.environ.get("DIOGENES_TIEMPOS", "1") != "0",
+            commands=(llm.command, reminders.command, memory.command, instant.answer),
         )
+
+        def show_step(step: Step) -> None:
+            print(format_step(step))
+            presence.state("accion", f"{TOOL_LABELS.get(step.tool, step.tool)}".upper())
+
         agent = Agent(
             llm,
             tools,
             confirm=session.confirm,
-            on_step=lambda s: print(format_step(s)),
+            on_step=show_step,
             toolset=ToolSelector.load(os.environ.get("DIOGENES_HERRAMIENTAS", "todas")),
             recipes=recipes,
             on_note=print,
+            facts=memory.prompt,
         )
         loop = asyncio.get_running_loop()
         combo = load_combo()
 
         def panic_soon() -> None:
-            loop.call_soon_threadsafe(session.panic)
+            loop.call_soon_threadsafe(presence.panic)
 
         hotkey = HotkeyListener(combo, panic_soon)
         print(f"Diogenes ({llm.model}). Escribe 'salir' para terminar o '/nuevo' para olvidar la conversación.")
@@ -121,25 +169,52 @@ async def amain() -> int:
             print(f"Botón del pánico: {combo} o /parar (también /para).")
         else:
             print(f"AVISO: no he podido registrar {combo} (¿lo usa otro programa?). Para cancelar, escribe /parar.")
-        preload = asyncio.create_task(_preload(agent))
+        print("Modelos: /modelo · /modelo <nombre>")
+        preload = asyncio.create_task(_preload(agent) if llm.warmable else asyncio.sleep(0))
+        await presence.start(session)
+
+        def tell(text: str) -> None:
+            print(text)
+            presence.say(text)
+            presence.state("hecho", text)
+
+        clock = asyncio.create_task(_alarms(reminders, session, tell))
         try:
             await repl(agent, read, print, session)
         finally:
             preload.cancel()
+            clock.cancel()
             hotkey.stop()
+            await presence.stop()
             await llm.aclose()
     return 0
+
+
+async def _run(args: argparse.Namespace) -> int:
+    if args.todo and os.environ.get("DIOGENES_MODE") == "personal":
+        await hands.start()
+    try:
+        return await amain(
+            voice=args.voz or args.todo,
+            overlay=args.personaje or args.todo,
+            console=args.texto or sys.stdin is not None and sys.stdin.isatty(),
+        )
+    finally:
+        await hands.stop()
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="core", description="Diogenes, asistente personal con IA local")
     parser.add_argument("--texto", action="store_true", help="CLI de texto")
+    parser.add_argument("--voz", action="store_true", help="hablar y escuchar")
+    parser.add_argument("--personaje", action="store_true", help="el personaje en la pantalla")
+    parser.add_argument("--todo", action="store_true", help="arranca hands, la voz, el personaje y la consola")
     args = parser.parse_args(argv)
-    if not args.texto:
-        parser.error("de momento solo existe --texto")
+    if not (args.texto or args.voz or args.personaje or args.todo):
+        parser.error("elige --todo, --texto, --voz o --personaje")
     load_dotenv()
     try:
-        return asyncio.run(amain())
+        return asyncio.run(_run(args))
     except KeyboardInterrupt:
         return 130
 

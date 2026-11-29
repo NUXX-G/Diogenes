@@ -54,3 +54,15 @@ Frases que el router (`core/router.py`) resuelve sin LLM: teclas multimedia y vo
 - `DIOGENES_OLLAMA_NUM_THREAD` (6): hilos de CPU para el modelo (en core); `0` deja que decida Ollama. En el PC de clase, los hilos que elige Ollama leen el prompt a ~33 tok/s y 6 hilos a 53–66 tok/s. Cambiarlo recarga el modelo.
 - `DIOGENES_OLLAMA_NUM_CTX` (8192): ventana de contexto fija (en core); cambiarla recarga el modelo. 4096 todavía no cabe: el prompt de sistema y las herramientas ya suman ~4000 tokens y Ollama rechaza la petición. Ver `modelos/latencia.md`.
 - `DIOGENES_PRECARGA` (1): al arrancar, el CLI carga el modelo y deja el prompt de sistema y las herramientas en la caché de Ollama en segundo plano; `0` la desactiva.
+
+## `modelos.json`
+
+Con qué piensa Diogenes. Se copia desde `modelos.example.json`. `orden` es la lista de modelos activos: se usa el primero y,
+si falla, el siguiente (el que falla descansa 60 s). `/modelo` los enseña y `/modelo <nombre>` elige; si eliges uno local,
+no se cae nunca hacia la nube. Con `"nube": false` no arranca si en `orden` hay alguno que saque datos de este equipo.
+
+- `ollama`: usa las variables `DIOGENES_OLLAMA_*`; `modelo` es opcional.
+- `openai`: cualquier servidor compatible. Fuera de este equipo, solo `https`. La clave va en `.env` y aquí se pone el nombre
+  de la variable (`clave_en`).
+- `claude`: Claude Code instalado y con tu sesión iniciada, sin clave de API (gasta de los límites de tu plan). Claude propone
+  y Diogenes ejecuta con sus confirmaciones. Solo para el dueño de la sesión.
