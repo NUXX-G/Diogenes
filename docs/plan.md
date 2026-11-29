@@ -4,6 +4,26 @@ Este fichero es el estado del proyecto: se lee al empezar una tarea y se actuali
 
 Diogenes controla por voz y por texto cada dispositivo (PC, móvil, servidor y VPS), en Windows, Linux (X11 y Wayland), macOS y Android, en español y en inglés, para varios usuarios. La entrega de clase vive en su repo.
 
+## Plan actual (Nelson, 29 de noviembre de 2026). Manda sobre todo lo demás de este fichero
+
+**Una sola cosa y bien: «Diogenes, haz X» por voz o consola, y maneja el ordenador como una persona, también dentro de los juegos.** Un usuario, su PC. Lo demás (móvil, multiusuario, correo, casa) queda aparcado. Todo sigue un bucle: mirar la pantalla, decidir un paso, actuar con ratón y teclado, comprobar, repetir. Las reglas por frase se retiran o se quedan como atajos.
+
+| Hito | Se da por bueno si (lo prueba Nelson) | Estado |
+|---|---|---|
+| 0. Elegir con pruebas | Bases y modelos comparados en el PC de verdad, con resultados | En curso |
+| 1. Maneja cualquier app | «Suma 5 y 5 en la calculadora», «escribe esto en el Bloc de notas y guárdalo», «cambia el fondo de pantalla» | |
+| 2. Tu navegador y tu cuenta | «Pon el último capítulo de House en Netflix», «el último vídeo de Ibai» | |
+| 3. Le hablas y ya | «Diogenes…» sin tocar nada, y empieza en menos de 2 s | |
+| 4. Juegos | «Abre Papers, Please, empieza partida nueva y pasa el tutorial» (nada de reflejos ni online competitivo) | |
+
+Cerebro: se elige solo según la tarea y el equipo (gráfica, memoria). Preparado y **apagado**: Claude y otros por su CLI con la sesión del dueño, y por API. Más adelante, que el usuario elija.
+
+Rescatar de las ramas locales `fix/sin-preguntas` (a medias) y `fix/prueba-escritorio`: un solo modelo para pensar y ver, ver la ventana, varias teclas en un paso, la voz que detecta antes el final, elegir vídeo, cerrar lo último abierto.
+
+### Por dónde vamos
+
+(se rellena al acabar el hito)
+
 ## Cómo se ordena
 
 1. Cada etapa acaba en algo que se puede usar.

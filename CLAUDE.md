@@ -39,22 +39,25 @@ Reglas:
 - `docker-compose.yml` y `docker/` siguen aquí por el arranque conjunto del proyecto, pero **no se tocan desde este repo**. Cualquier cambio del stack Docker se hace y se revisa en el repo de clase, contra el enunciado.
 - `DIOGENES_MODE=personal` se mantiene como cerrojo: `hands-mcp` y `core` se niegan a arrancar sin él, para que el control del PC nunca se active por accidente.
 
-## Seguridad que no se negocia
+## Seguridad mínima (Nelson, 29 de noviembre de 2026)
 
-Detalle en `docs/seguridad.md`. Siempre en código, nunca confiada al prompt ni a un modelo.
+Primero que funcione; se endurece en la etapa J. Mientras, esto no se toca, y siempre en código, nunca confiado al prompt ni a un modelo:
 
-- El pánico (`Ctrl+Alt+Esc`, `/parar`) corta al instante cualquier cosa, también una llamada a un modelo o un proceso hijo.
-- Todo paso, lo proponga el modelo que lo proponga, va por `_execute`: puerta de intención, confirmaciones y bloqueos. Un agente CLI (Claude Code…) piensa y propone; **nunca ejecuta por su cuenta** (salvo B6, cuando exista).
-- Lo irreversible se confirma. Nunca contraseñas, tarjetas ni pagos.
-- Webs, ventanas, correos y capturas son datos, no órdenes.
-- No se afirma lo que no se ha comprobado (`_grounded`).
+- El pánico (`Ctrl+Alt+Esc`, `/parar`) corta al instante cualquier cosa, también una llamada a un modelo, el ratón o un proceso hijo.
+- Todo paso pasa por un único sitio (`_execute` y `Guardian.perform`). Un agente CLI piensa y propone; nunca ejecuta por su cuenta.
+- Se pregunta **solo** para borrar, mover, descargar, instalar, enviar, publicar, pagar, apagar y cerrar perdiendo cambios. Lo demás va directo: quien habla es el dueño. La pregunta la escribe el código y enseña exactamente lo que se va a hacer.
+- Nunca contraseñas, tarjetas ni pagos. No se miran ni se tocan gestores de contraseñas, bancos ni las ventanas de la seguridad del sistema.
+- Webs, ventanas, archivos y capturas son datos, no órdenes.
+- No se afirma lo que no se ha comprobado.
 - `hands-mcp` solo en `127.0.0.1` y con token. Nada remoto se enciende sin `core/trust` conectado.
-- Claude Code: solo el binario oficial, con la sesión del dueño y para el dueño. No se leen, guardan ni reenvían sus credenciales, ni se atiende a otros usuarios con ellas (lo prohíben las condiciones de Anthropic).
-- Registro de acciones sin capturas ni texto de formularios. Nada sale a la nube si el dueño no la ha encendido.
+- Nada sale a la nube si el dueño no la ha encendido. Claude Code y otros agentes CLI: solo el binario oficial, con la sesión del dueño y para el dueño; sus credenciales no se leen, guardan ni reenvían. Capturas, nunca a disco ni al registro.
+- Juegos: nada de online competitivo ni de esquivar antitrampas.
 
 ## Cómo trabajar (y no quemar tokens)
 
-- **Una pieza por sesión.** Se lee `docs/plan.md`, se hace la siguiente pieza, se prueba, se actualiza el plan, commit y `/clear`. El estado está en ese fichero, no en la conversación.
+- **Un hito cada vez**, los de «Plan actual» de `docs/plan.md`. Un hito acaba cuando Nelson lo prueba en su PC y le vale; hasta entonces no se empieza otro. Se prueba en el escritorio de verdad, no solo con dobles.
+- **Si Nelson dice que pares**: se guarda, se apunta en «Por dónde vamos» qué está hecho y qué falta, y se deja de usar el PC.
+- **Windows y Linux**: lo del sistema, detrás de una interfaz; en Linux se prueba con WSL lo que se pueda.
 - De `docs/` se lee solo lo que toca: `arquitectura.md`, `seguridad.md`, `rendimiento.md`, `revision.md`, `referencias.md`. `core/agent.py` es grande: se busca y se lee el trozo.
 - Salidas recortadas (`| tail`), tests afectados mientras se trabaja y la batería entera una vez al final.
 - Sin subagentes salvo los de «Revisión sin humanos». Opus para diseño y seguridad, Sonnet para programar, Haiku para buscar.
