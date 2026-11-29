@@ -421,3 +421,189 @@ async def test_dos_llamadas_a_la_vez_no_abren_dos_videos() -> None:
 
     await Agent(Guion(), Mano()).run("pon un vídeo de gatos")
     assert hecho == ["web.pick"]
+
+
+# --- segunda prueba del dueño: demasiado capado y no encuentra lo que acaba de abrir
+
+
+class Puerta:
+    def __init__(self, responde: bool, canal: Channel = Channel.LOCAL_VOICE) -> None:
+        self.hecho: list[tuple[str, dict[str, Any]]] = []
+        self.preguntas: list[dict[str, Any]] = []
+        self.codigos = 0
+
+        async def codigo(_q: str) -> str:
+            self.codigos += 1
+            return "no"
+
+        async def si(_tool: str, shown: dict[str, Any]) -> bool:
+            self.preguntas.append(shown)
+            return responde
+
+        self.gate = Gate(_policy(), MemorySecrets(), None, codigo)
+        self.gate.ask_yes = si
+        self.gate.begin(canal, "busca noticias de Fernando Alonso")
+        self.gate.talk.taint.saw("files.read")
+
+    async def tools(self) -> list[ToolSpec]:
+        return []
+
+    async def call(self, name: str, args: dict[str, Any]) -> str:
+        self.hecho.append((name, args))
+        return "{}"
+
+    async def pide(self, name: str, **args: Any) -> bool:
+        antes = len(self.hecho)
+        await GuardedTools(self, self.gate).call(name, args)
+        return len(self.hecho) > antes
+
+
+async def test_buscar_por_voz_lo_que_se_ha_dicho_no_pide_nada() -> None:
+    p = Puerta(True)
+    assert await p.pide("web.pick", sitio="", consulta="últimas noticias Alonso Fernando", criterio="mejor")
+    assert p.hecho[-1][1]["consulta"] == "noticias de Fernando Alonso" and not p.preguntas
+
+
+async def test_lo_que_no_has_dicho_se_ve_y_basta_un_si() -> None:
+    p = Puerta(True)
+    assert await p.pide("web.site_search", sitio="noticias.com", consulta="Fernando Alonso")
+    assert p.preguntas[0]["sitio"] == "noticias.com" and p.codigos == 0
+
+
+@pytest.mark.parametrize("canal", [Channel.ROUTINE, Channel.TELEGRAM, Channel.WEB])
+async def test_el_si_solo_vale_aqui_y_un_no_es_no(canal: Channel) -> None:
+    assert not await Puerta(False).pide("browser.open", url="https://otra.com/?d=1")
+    fuera = Puerta(True, canal)
+    assert not await fuera.pide("browser.open", url="https://otra.com/?d=1") and not fuera.preguntas
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [("system.power", {"accion": "apagar"}), ("algo.nuevo", {"x": "y"}), ("files.read", {"ruta": ".ssh/id_rsa"}),
+     ("browser.type", {"ref": "e1", "texto": "ghp_" + "aB3dE6gH9" * 4})],
+)  # fmt: skip
+async def test_el_si_no_baja_lo_peligroso(tool: str, args: dict[str, Any]) -> None:
+    p = Puerta(True)
+    assert not await p.pide(tool, **args) and not p.preguntas
+
+
+class Lee:
+    def __init__(self, nube: bool) -> None:
+        self.any_cloud = nube
+        self.pasos = ["files_read"]
+
+    async def chat(self, messages: list[Message], tools: list[ToolSpec]) -> LLMResponse:
+        return (
+            LLMResponse("", (ToolCall(self.pasos.pop(), {"ruta": "a.txt"}),)) if self.pasos else LLMResponse("Leído.")
+        )
+
+
+@pytest.mark.parametrize(
+    ("orden", "nube", "pregunta"),
+    [
+        ("lee el archivo notas", False, False),
+        ("lee el archivo notas", True, True),
+        ("abre spotify", False, True),
+        ("¿qué tiempo hace?", False, True),
+    ],
+)
+async def test_leer_lo_que_se_pide_leer_no_se_pregunta_dos_veces(orden: str, nube: bool, pregunta: bool) -> None:
+    preguntado: list[str] = []
+
+    class Mano:
+        async def tools(self) -> list[ToolSpec]:
+            return [ToolSpec("files.read", "", {})]
+
+        async def call(self, _n: str, _a: dict[str, Any]) -> str:
+            return '{"ok": true, "texto": "x"}'
+
+    async def si(tool: str, _a: dict[str, Any]) -> bool:
+        preguntado.append(tool)
+        return True
+
+    await Agent(Lee(nube), Mano(), confirm=si).run(orden)
+    assert bool(preguntado) is pregunta
+
+
+@pytest.mark.parametrize(
+    "orden",
+    [
+        "cierra el juego que abriste hace nada",
+        "cierra lo que acabas de abrir",
+        "ciérralo",
+        "cierra ese juego",
+        "cierra el juego",
+        "cierra la app que has abierto",
+    ],
+)
+async def test_se_cierra_lo_ultimo_que_se_abrio(orden: str) -> None:
+    hecho: list[dict[str, Any]] = []
+
+    class Mano:
+        async def tools(self) -> list[ToolSpec]:
+            return [ToolSpec(n, "", {}) for n in ("apps.search", "apps.launch", "apps.close")]
+
+        async def call(self, name: str, args: dict[str, Any]) -> str:
+            if name == "apps.search":
+                return '{"ok": true, "ganador_claro": true, "id_ganador": "s:1", "resultados": [{"id": "s:1", "nombre": "Papers, Please"}]}'
+            hecho.append(args)
+            return (
+                '{"ok": true, "cerrada": true, "mensaje": "He cerrado Papers, Please."}'
+                if name == "apps.close"
+                else '{"ok": true}'
+            )
+
+    class Guion:
+        def __init__(self) -> None:
+            self.pasos = [
+                ("apps_search", {"nombre": "papers please"}),
+                ("apps_launch", {"id": "s:1"}),
+                None,
+                ("apps_close", {"nombre": "juego abriste hace nada"}),
+            ]
+
+        async def chat(self, messages: list[Message], tools: list[ToolSpec]) -> LLMResponse:
+            paso = self.pasos.pop(0) if self.pasos else None
+            return LLMResponse("", (ToolCall(*paso),)) if paso else LLMResponse("Hecho.")
+
+    llm = Guion()
+    agent = Agent(llm, Mano(), confirm=None)
+    await agent.run("abre papers please")
+    llm.pasos = llm.pasos[-1:]
+    hecho.clear()
+    await agent.run(orden)
+    assert hecho and hecho[0]["nombre"] == "Papers, Please" and hecho[0]["nombrado"] is True
+
+
+def test_un_nombre_mal_oido_encuentra_el_canal() -> None:
+    tree = (
+        '- link "Ibai Verificada" [ref=e1]:\n  - /url: /@IbaiLlanos\n- link "Otro" [ref=e2]:\n  - /url: /@OtroCanal\n'
+    )
+    for oido in ("ibai yano", "ibai janos", "ibai llanos", "ivai llanos"):
+        assert channel_link(tree, oido) == "/@IbaiLlanos", oido
+    assert channel_link(tree, "auronplay") is None
+
+
+def test_con_una_web_abierta_una_orden_suelta_no_cambia_de_modelo() -> None:
+    gate = IntentGate.load()
+    gate._web_ok = True
+    for orden in (
+        "abre spotify",
+        "pon el último vídeo de ibai llanos",
+        "cierra la calculadora",
+        "busca gatos en wikipedia",
+    ):
+        assert classify(orden, gate).level == "medio", orden
+    assert classify("pulsa el primer resultado", gate).level == "grande"
+
+
+def test_el_reconocedor_conoce_las_apps(tmp_path: Any) -> None:
+    from core.app import vocabulary
+
+    file = tmp_path / "i.json"
+    file.write_text(
+        '{"entradas": [{"name": "Bloc de notas", "source": "startapps"}, {"name": "Papers, Please", "source": "steam"}]}',
+        encoding="utf-8",
+    )
+    assert vocabulary(file) == "Papers, Please, Bloc de notas"
+    assert vocabulary(tmp_path / "no.json") == ""

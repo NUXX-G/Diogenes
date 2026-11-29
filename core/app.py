@@ -39,6 +39,21 @@ def load_hotkeys(directory: Path = CONFIG_DIR) -> dict[str, str]:
     return combos
 
 
+def vocabulary(index: Path = Path("data/apps-index.json")) -> str:
+    """Los nombres que el reconocedor tiene que conocer: las apps y juegos del equipo, los más raros primero."""
+    try:
+        data = json.loads(index.read_text(encoding="utf-8"))
+        rows = data.get("entries") or data.get("apps") or data.get("entradas") or []
+        names = [
+            (str(r.get("source") or r.get("origen") or ""), str(r.get("name") or r.get("nombre") or "")) for r in rows
+        ]
+    except (OSError, ValueError, AttributeError):
+        return ""
+    games = [n for source, n in names if source.lower() in ("steam", "epic")]
+    short = [n for _, n in names if 3 < len(n) < 24 and "." not in n]
+    return ", ".join(dict.fromkeys([*games, *short]))[:600]
+
+
 class Presence:
     """Une la sesión con la voz y el personaje. Cualquiera de los dos puede faltar o caerse."""
 
@@ -108,6 +123,8 @@ class Presence:
         kind = event.get("ev")
         if kind == "listo":
             self._write("(voz lista)")
+            if self._voice is not None:
+                self._voice.send(cmd="palabras", texto=vocabulary())
         elif kind == "escuchando":
             self.state("escuchando", "")
         elif kind == "transcribiendo":

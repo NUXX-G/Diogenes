@@ -12,6 +12,7 @@ import itertools
 import math
 import re
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from typing import Any, Protocol
 from urllib.parse import urljoin, urlsplit
 
@@ -234,7 +235,10 @@ def channel_link(tree: str, who: str) -> str | None:
         if not slug or urlsplit(url["url"]).query:
             continue
         name = normalize(link["name"]).split()
+        near = SequenceMatcher(None, slug, squeezed).ratio() if len(squeezed) > 4 else 0.0
         exact = 3.0 if slug == squeezed else 2.0 if slug.startswith(squeezed) and len(squeezed) > 3 else 0.0
+        if not exact and "@" in path and near >= 0.72:  # la voz puede haber oído «Ibai Yano»
+            exact = near
         person = "@" in path or bool(re.match(r"/(?:c|channel|canal|user|u|profile)/", path))
         if exact or (person and bool(name) and all(w in name for w in wanted.split())):
             scored.append((exact + ("@" in path), url["url"]))
@@ -369,7 +373,7 @@ class Picker:
             finally:
                 if self._show is not None:  # el navegador sin ventana no se queda abierto
                     with contextlib.suppress(Exception):
-                        await asyncio.wait_for(self._provider.release(), 10)
+                        await asyncio.wait_for(getattr(self._provider, "rest", self._provider.release)(), 10)
 
     async def _go(self, page: Page, href: str, here: str) -> dict[str, Any] | None:
         url = urljoin((await page.current())[0], href)

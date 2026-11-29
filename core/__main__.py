@@ -154,7 +154,7 @@ async def amain(*, voice: bool = False, overlay: bool = False, console: bool = T
 
         if eyes is not None:
             eyes.cpu_only = lambda: llm.gaming
-        session = Session(
+        session: Session = Session(
             print,
             on_turn=gate.begin,
             on_reset=gate.clear,
@@ -169,6 +169,8 @@ async def amain(*, voice: bool = False, overlay: bool = False, console: bool = T
             show_metrics=os.environ.get("DIOGENES_TIEMPOS", "1") != "0",
             commands=(presence.command, llm.command, reminders.command, memory.command, instant.answer),
         )
+
+        gate.ask_yes = session.confirm
 
         def show_step(step: Step) -> None:
             print(format_step(step))

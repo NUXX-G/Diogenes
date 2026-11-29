@@ -53,6 +53,7 @@ class Ears:
     def __init__(self) -> None:
         from faster_whisper import WhisperModel
 
+        self.words = ""
         size = os.environ.get("DIOGENES_STT", "small")
         # en la CPU a propósito: la gráfica es para el modelo que piensa
         self._model = WhisperModel(
@@ -64,7 +65,8 @@ class Ears:
         segments, _ = self._model.transcribe(
             audio,
             language=None if language == "auto" else language,
-            beam_size=3,
+            beam_size=5,
+            hotwords=self.words or None,
             vad_filter=True,
             condition_on_previous_text=False,
             initial_prompt="Diógenes, abre Spotify. Busca en YouTube. Cierra Steam.",
@@ -264,6 +266,8 @@ def main() -> int:
             if recorder.pressed.is_set():
                 recorder.finish.set()
             recorder.pressed.set()
+        elif command == "palabras":
+            ears.words = str(message.get("texto", ""))[:600]
         elif command == "microfono":
             try:
                 emit(ev="aviso", texto=choose_microphone(str(message.get("cual", ""))))

@@ -68,6 +68,12 @@ OPEN_BY_NAME = ("apps.open",)
 WEB_ADDRESS = re.compile(
     r"https?://\S+|\b(?:[\w-]+\.)+(?:com|es|org|net|io|tv|dev|app|edu|gob|info|eu|co|me)\b(?:/\S*)?", re.IGNORECASE
 )
+# «el juego que abriste hace nada», «lo que acabas de abrir»: la última app de la que se habla
+_THE_ONE = re.compile(
+    r"\b(?:que|lo que) (?:(?:me )?(?:abriste|abrio|abri|abrimos|pusiste|lanzaste|has abierto|he abierto|has puesto|hemos abierto)|"
+    r"acabas de (?:abrir|poner)|acabo de abrir|esta abierto ahora|you (?:just )?opened)\b|"
+    r"\b(?:ese|este|el|la|esa|esta) (?:juego|app|aplicacion|programa|ventana)\s*$|\bde antes\s*$"
+)
 # Coletillas que no nombran nada: "ábrelo OTRA VEZ", "ciérralo DE NUEVO".
 REPEAT_WORDS = frozenset({"otra", "vez", "de", "nuevo", "ahora", "mismo", "ya", "tambien"})
 # «pon el último vídeo de X», «búscame un vídeo de X», «busca en youtube X»: un vídeo concreto, no una lista
@@ -388,6 +394,8 @@ class IntentGate:
 
     def _has_reference(self, words: list[str]) -> bool:
         """¿Hay un pronombre ("eso", "la misma") o un verbo con pronombre pegado ("ciérralo", "ábrelo")?"""
+        if _THE_ONE.search(" ".join(words)):
+            return True
         for word in words:
             if word in PRONOUNS:
                 return True
@@ -469,8 +477,8 @@ class IntentGate:
     def close_target(self, text: str, *, whole: bool = False) -> str | None:
         """La app que el mensaje pide cerrar, sin el modo ("cierra a la fuerza el bloc de notas" → "bloc de notas")."""
         target = self.action_target(text)
-        if target is None:
-            return None
+        if target is None or _THE_ONE.search(normalize(text)):
+            return None  # no nombra ninguna: es la de la que se habla
         cut: list[str] = []
         for w in target.split():
             if w in CHAINING and not whole:  # «cierra paint y dime la hora»: lo de después es otra orden
@@ -478,6 +486,10 @@ class IntentGate:
             cut.append(w)
         words = [w for w in cut if w not in self._config.mode_words and w not in FILLERS]
         return " ".join(words) or None
+
+    def the_one(self, text: str) -> bool:
+        """¿Habla de una app sin nombrarla («el juego que abriste hace nada»)?"""
+        return bool(_THE_ONE.search(normalize(text)))
 
     def referent_app(self) -> str | None:
         """La app de la que se habla ("ciérralo"), si la hay."""

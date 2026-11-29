@@ -41,6 +41,18 @@ def phrase(value: object, order: str) -> str | None:
     return None
 
 
+def stretch(value: object, order: str) -> str | None:
+    """Para buscar: si el modelo reordena o resume, el trozo de la orden que va de la primera a la última palabra que usa.
+    Sigue siendo, letra a letra, lo que escribió o dijo el usuario."""
+    if (exact := phrase(value, order)) is not None:
+        return exact
+    if not isinstance(value, str) or len(value) > MAX_VALUE or not order.isprintable():
+        return None
+    wanted = {w for w in (_plain(w) for w in re.findall(r"\w+", unicodedata.normalize("NFC", value))) if len(w) > 3}
+    hits = [m for m in re.finditer(r"\w+", order) if _plain(m.group(0)) in wanted]
+    return order[hits[0].start() : hits[-1].end()] if hits else None
+
+
 def _host(address: str) -> str | None:
     """El host si es solo ASCII y sin nada raro (usuario, puerto); None si no."""
     if not address.isascii() or re.search(r"[\s\\@]", address):

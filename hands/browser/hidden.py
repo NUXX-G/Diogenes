@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from typing import Any
 
 from hands.browser.session import PlaywrightPage
 
+IDLE_SECONDS = 90.0  # abrirlo cuesta segundos: se queda un rato por si hay otra petición
 CHANNELS = ("chrome", "msedge")
 
 
@@ -15,8 +17,29 @@ class HiddenBrowser:
         self._driver: Any = None
         self._browser: Any = None
         self._page: PlaywrightPage | None = None
+        self._timer: asyncio.TimerHandle | None = None
+        self._closing: set[asyncio.Task[None]] = set()
+
+    async def rest(self) -> None:
+        """Ya no hace falta: se vacía la página y se cierra si nadie la pide en un rato."""
+        if self._page is not None:
+            with contextlib.suppress(Exception):
+                await self._page.goto("about:blank")
+        loop = asyncio.get_running_loop()
+        if self._timer is not None:
+            self._timer.cancel()
+
+        def close() -> None:
+            task = loop.create_task(self.release())
+            self._closing.add(task)
+            task.add_done_callback(self._closing.discard)
+
+        self._timer = loop.call_later(IDLE_SECONDS, close)
 
     async def page(self) -> PlaywrightPage:
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
         if self._page is None:
             from playwright.async_api import async_playwright
 

@@ -58,7 +58,12 @@ def classify(text: str, gate: IntentGate, *, media: bool = False) -> Need:
     looks_at_pc = media or gate.asking_state(text) or _POINTS_AT_PC.search(words)
     if _TALK.fullmatch(words) and not looks_at_pc and gate.site_request(text) is None:
         return Need(GRANDE, talk=True)
-    if (gate.in_web and not media) or gate.is_compound(text) or _HARD.search(words):
+    # con una web abierta, solo lo que se refiere a ella necesita al grande: cambiar de modelo cuesta 6-10 s
+    about_page = gate.in_web and not media and (_POINTS_AT_PC.search(words) or len(words.split()) <= 2)
+    plain = re.match(
+        r"(?:abre|abreme|cierra|cierralo|minimiza|maximiza|pon|ponme|busca|buscame|apaga|sube|baja)\b", words
+    )
+    if (about_page and not plain) or gate.is_compound(text) or _HARD.search(words) and not gate.video_request(text):
         return Need(GRANDE)
     return Need(MEDIO)
 

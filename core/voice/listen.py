@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 BLOCKS_PER_SECOND = 10
-SILENCE = 9
+SILENCE = 8
 WAIT = 60
 LONGEST = 200
 CALIBRATE = 3

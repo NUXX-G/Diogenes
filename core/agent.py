@@ -902,6 +902,7 @@ class Agent:
             self._drop_reference_recipes()
         self._level = MEDIO  # cuánto modelo pide este turno
         self._model_corrected = False  # _grounded tuvo que corregir la respuesta del modelo en este turno
+        self._used_recipe = False
         self._request = ""  # el mensaje del usuario en este turno (la petición original si responde a una lista)
 
     def reset(self) -> None:
@@ -989,6 +990,7 @@ class Agent:
         self._request = original
         hit = self._find_recipe(request) if text == request else None
         grant = self._grants(*hit) if hit else ""
+        self._used_recipe = hit is not None
         mandate = self._mandate(request, text)
         self._intent.begin_turn(mandate + grant)
         need = classify(request, self._intent, media=self._selector.is_media(request))
@@ -1675,7 +1677,7 @@ class Agent:
         if known is not None and self._intent.names_app(known):
             return ToolCall(call.name, {**args, "id": app_id, "nombre": args.get("nombre") or known})
         said = str(args.get("nombre") or "")
-        if said and self._intent.names_app(said):
+        if said and self._intent.names_app(said) and not self._intent.the_one(self._request):
             return ToolCall(call.name, args)
         target = (
             self._intent.close_target(self._request)
@@ -1747,6 +1749,8 @@ class Agent:
             reasons["intencion"] = verdict.reason  # lo propone el modelo sin que el mensaje lo pidiera
         if self._policy.requires(name):
             reasons["irreversible"] = self._policy.reason(name)
+            if self._asked_to_read(name):  # lo ha pedido él y no sale de este equipo: preguntarle otra vez sobra
+                del reasons["irreversible"]
         if reasons and name in CLOSING_TOOLS and (preview := await self._close_preview(call, to_mcp)) is not None:
             if preview.get("abierta") is False:  # no se pregunta por cerrar algo que no está abierto
                 return Step(name, call.arguments, json.dumps({"ok": False, **preview}, ensure_ascii=False), False)
@@ -1790,6 +1794,20 @@ class Agent:
         self._intent.observe(name, arguments, output)
         self._count_use(name, arguments, output)
         return Step(name, arguments, output, _salio_bien(output), asked)
+
+    def _asked_to_read(self, name: str) -> bool:
+        if getattr(self._llm, "any_cloud", True) or self._used_recipe:
+            return False
+        said = normalize(self._request).split()
+        copied = bool(set(said) & {"copiado", "copiada", "portapapeles", "clipboard", "copied"})
+        reading = self._intent.reads(self._request)
+        if name == FILE_READ_TOOL:
+            return reading is not None and reading[0] == "archivo"
+        if name == LOOK_TOOL:
+            return self._intent.image_named(self._request) is not None
+        if name == CLIP_LOOK_TOOL:
+            return copied and self._intent.looks(self._request)
+        return name == "clipboard.read" and copied and bool(set(said) & {"lee", "leeme", "que", "dime", "read", "what"})
 
     def _count_use(self, name: str, arguments: dict[str, Any], output: str) -> None:
         """Cada app que se abre suma uso (lo lee hands para ordenar y desempatar sus búsquedas)."""

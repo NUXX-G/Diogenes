@@ -381,6 +381,8 @@ async def leido(caso: Caso) -> None:
     [
         ("web.site_search", "consulta", "mochis\u200b\u200c", "Mochis"),
         ("web.site_search", "consulta", "MOCHIS!?!   CASEROS--", "Mochis caseros"),
+        ("web.site_search", "consulta", "mochis dato", "Mochis"),
+        ("web.site_search", "consulta", "caseros mochis", "Mochis caseros"),
         ("browser.type", "texto", "mo\u0301chis", "Mochis"),
         ("ui.type", "texto", "mochis\u200b", "Mochis"),
         ("web.site_search", "sitio", "https://www.evil.com/", "evil.com"),
@@ -401,8 +403,6 @@ async def test_tras_leer_sale_lo_que_escribio_el_usuario(
 @pytest.mark.parametrize(
     ("tool", "arg", "valor"),
     [
-        ("web.site_search", "consulta", "mochis dato"),
-        ("web.site_search", "consulta", "caseros mochis"),
         ("web.site_search", "consulta", "!?!"),
         ("web.site_search", "consulta", "mochis\u79d8"),
         ("web.site_search", "consulta", "hola"),

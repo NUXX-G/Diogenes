@@ -26,7 +26,7 @@ from core.trust.guardian import Conversation, Guardian, Outcome
 from core.trust.identity import Channel, Origin, UserStore
 from core.trust.limits import Limits
 from core.trust.lock import Lock
-from core.trust.policy import PolicyEngine, PolicyError
+from core.trust.policy import Action, Level, PolicyEngine, PolicyError
 from core.trust.provenance import Source, said_by_user
 from core.trust.secrets import SecretStore
 from hands.apps.models import normalize
@@ -49,8 +49,13 @@ REASONS = {
     "para:ritmo": "demasiadas acciones en un minuto",
     "para:directo": "demasiadas acciones delicadas en una hora",
 }
-LITERAL: dict[str, Callable[[object, str], str | None]] = {"sitio": literal.site, "url": literal.url}
+LITERAL: dict[str, Callable[[object, str], str | None]] = {
+    "sitio": literal.site,
+    "url": literal.url,
+    "consulta": literal.stretch,
+}
 AskCode = Callable[[str], Awaitable[str]]
+AskYes = Callable[[str, dict[str, Any]], Awaitable[bool]]
 
 
 class KeyringSecrets(SecretStore):
@@ -107,6 +112,9 @@ class Gate:
         self, policy: PolicyEngine, secrets: SecretStore, data: Path | None, ask: AskCode, home: Path | None = None
     ) -> None:
         self._ask = ask
+        self.ask_yes: AskYes | None = (
+            None  # un sí del dueño en este PC: tecleado, pulsado, o dicho con la tecla pulsada
+        )
         self._home = home or Path.home()
         users = UserStore(data / "usuarios.db" if data else ":memory:")
         if users.get(OWNER) is None:
@@ -224,6 +232,10 @@ class Gate:
         }
         action = replace(action, sources={**action.sources, **said, **unsure})
         clean_before = not talk.taint.tainted
+        if (vouched := await self._owner_vouches(action, talk)) is False:
+            return "DENEGADO: no se ha aprobado."
+        if vouched:
+            action = replace(action, sources=dict.fromkeys(action.sources, Source.USER))
         outcome = await self.guardian.authorize(action, talk)
         if not outcome.allowed:
             return self._refusal(outcome)
@@ -240,6 +252,16 @@ class Gate:
         if tool == "files.search":
             self._remember_found(args, output, clean_before)
         return output
+
+    async def _owner_vouches(self, action: Action, talk: Conversation) -> bool | None:
+        """Si lo único que pasa es que un dato puede no ser del dueño, y está aquí, basta con que lo vea y diga que sí: se le
+        enseña justo lo que va a salir. None: no es ese caso (decide el núcleo, con su segundo factor)."""
+        decision = self.guardian.decide(action, talk)
+        only_foreign = decision.level is Level.CONFIRMA and all(r.startswith("dato_externo:") for r in decision.reasons)
+        if not only_foreign or not decision.reasons or not talk.origin.local or self.ask_yes is None:
+            return None
+        shown = {k: clean(str(v)) for k, v in action.args.items() if v not in ("", None) and k != CONFIRMED}
+        return await self.ask_yes(action.tool, {**shown, "aviso": "esto no está en lo que has pedido"})
 
     def _refusal(self, outcome: Outcome) -> str:
         why = "; ".join(reason_text(r) for r in outcome.reasons)

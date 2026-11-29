@@ -222,6 +222,11 @@ class Models:
         return "Modo juego: suelto la gráfica y pienso con la CPU." if on else "Fuera del modo juego."
 
     @property
+    def any_cloud(self) -> bool:
+        """¿Puede salir de este equipo lo que se le diga al modelo?"""
+        return any(e.cloud for e in self._entries)
+
+    @property
     def gaming(self) -> bool:
         return self._game
 
