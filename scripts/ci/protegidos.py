@@ -7,8 +7,8 @@ no puede aflojar al juez que la evalúa. Hay tres clases de PR y no se mezclan:
 - de CI: `.github/`, `scripts/ci/`, `.claude/agents/` y poco más;
 - de implementación: todo lo demás.
 
-Además, en ninguna PR puede bajar la exigencia de `pyproject.toml` (mutación, cobertura, núcleo, excepciones de bandit), ni desaparecer un test
-protegido, ni entrar una dependencia que no venga de PyPI.
+Además, en ninguna PR puede bajar la exigencia de `pyproject.toml` (mutación, cobertura, núcleo, excepciones de bandit), ni cambiar un test
+protegido que ya esté en main, ni entrar una dependencia que no venga de PyPI.
 
     python -I protegidos.py <base> <cabeza>
 """
@@ -46,7 +46,6 @@ NEVER = re.compile(
     r"^(mutants/|\.hypothesis/|uv\.toml$)|(^|/)(conftest\.py|__pycache__/.*|[^/]+\.(egg-info|dist-info)/.*|pyproject\.toml/.*)$|^.+/pyproject\.toml$"
     r"|^tests/(seguridad|contrato|fuzz)/.*\.(ini|toml|cfg)$|\.(pyc|pyo|pyi|pyw|so|pyd|dll|dylib|pth)$"
 )
-READ_ONLY_HOOK = ".claude/hooks/solo_lectura.py"
 # El código Python vive en estas carpetas: un `hmac.py` o un `pyotp/` en la raíz suplantaría al de verdad.
 HOMES = ("core/", "hands/", "scripts/", "tests/", "modelos/", "android/", "docker/")
 # Formas de terminar o apagar las pruebas desde el propio código: ningún fichero puede ganar ninguna.
@@ -56,8 +55,6 @@ TRIPWIRES = re.compile(
     re.MULTILINE | re.IGNORECASE,
 )
 # Y en el núcleo tampoco supresiones de los analizadores.
-# Otras formas de saltarse un test.
-SKIPPERS = frozenset({"skip", "skipif", "skipIf", "skipUnless", "SkipTest", "Skipped", "xfail"})
 CLASS_STACK = re.compile(r"^docker(/|-compose\.ya?ml$)")
 # Suprimir un aviso en el producto es decisión del dueño, no de una PR.
 SUPPRESSIONS = re.compile(r"nosec|nosem", re.IGNORECASE)
@@ -159,32 +156,6 @@ def weaker(before: dict[str, Any], after: dict[str, Any], *, dependencies_pr: bo
     return problems
 
 
-def tests_in(path: str, source: str | None) -> Counter[str]:
-    """Los tests que pytest recoge de un fichero: `test_*.py`, funciones `test_*` sueltas o dentro de clases `Test*`."""
-    if source is None or not re.match(r"(test_.*|.*_test)\.py$", path.rsplit("/", 1)[-1]):
-        return Counter()
-    try:
-        tree = ast.parse(source)
-    except (SyntaxError, ValueError):
-        return Counter()
-    functions = (ast.FunctionDef, ast.AsyncFunctionDef)
-    found: set[str] = set()  # dos tests con el mismo nombre en el mismo sitio son uno: gana el último
-    for node in tree.body:
-        collected = isinstance(node, ast.ClassDef) and (node.name.startswith("Test") or node.bases)
-        inside = node.body if isinstance(node, ast.ClassDef) and collected else [node]
-        prefix = f"{node.name}." if isinstance(node, ast.ClassDef) else ""
-        found.update({prefix + n.name for n in inside if isinstance(n, functions) and n.name.startswith("test")})
-    return Counter(found)
-
-
-def lost_tests(paths: list[str], read: Read, base: str, head: str) -> list[str]:
-    """Un test protegido puede cambiar de fichero o reescribirse, pero no desaparecer."""
-    touched = [p for p in paths if p.casefold().startswith(PROTECTED)]
-    before: Counter[str] = sum((tests_in(p, read(base, p)) for p in touched), Counter())
-    after: Counter[str] = sum((tests_in(p, read(head, p)) for p in touched), Counter())
-    return [f"desaparece el test protegido {name}" for name in sorted(before - after)]
-
-
 def parsed(source: str | None) -> ast.Module:
     try:
         return ast.parse(source or "")
@@ -193,50 +164,20 @@ def parsed(source: str | None) -> ast.Module:
 
 
 def declared(source: str | None) -> set[str]:
-    """Los módulos de los que depende que el fichero se salte. Un `importorskip` que no lleve un texto fijo, o cualquier
-    otra forma de saltar, sale como «?»."""
-    found = set()
-    for node in ast.walk(parsed(source)):
-        name = node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else ""
-        if name in SKIPPERS:
-            found.add("?")
-        if isinstance(node, ast.Call) and ast.unparse(node.func).endswith("importorskip"):
-            first = node.args[0] if node.args else None
-            fixed = isinstance(first, ast.Constant) and isinstance(first.value, str)
-            found.add(str(first.value) if isinstance(first, ast.Constant) and fixed else "?")
-    return found
+    """Los módulos que pide con `importorskip("...")`."""
+    calls = [n for n in ast.walk(parsed(source)) if isinstance(n, ast.Call) and n.args]
+    names = [c.args[0] for c in calls if ast.unparse(c.func).endswith("importorskip")]
+    return {n.value for n in names if isinstance(n, ast.Constant) and isinstance(n.value, str)}
 
 
-def checks(source: str | None) -> Counter[str]:
-    """Cuántas comprobaciones lleva cada test: `assert` de algo que se calcula, o `raises`."""
-    found: Counter[str] = Counter()
-    for node in ast.walk(parsed(source)):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
-            inside = list(ast.walk(node))
-            asserts = [x for x in inside if isinstance(x, ast.Assert)]
-            live = [x for x in asserts if any(isinstance(y, (ast.Name, ast.Call)) for y in ast.walk(x.test))]
-            raises = [x for x in inside if isinstance(x, ast.Call) and ast.unparse(x.func).endswith("raises")]
-            found[node.name] += len(live) + len(raises)
-    return found
-
-
-def hollowed(paths: list[str], read: Read, base: str, head: str) -> list[str]:
-    """Un test protegido que ya existe no pierde comprobaciones ni pasa a saltarse por otro motivo, aunque se mueva."""
-    touched = [p for p in paths if p.casefold().startswith(PROTECTED)]
-    before: Counter[str] = sum((checks(read(base, p)) for p in touched), Counter())
-    after: Counter[str] = sum((checks(read(head, p)) for p in touched), Counter())
-    problems = [f"{name} pierde comprobaciones" for name in sorted(before - after)]
-    modules = {m for p in touched for m in declared(read(base, p))}
-    for path in touched:
-        source = read(head, path)
-        moved = set(checks(source)) & checks_names(touched, read, base)
-        if moved and (extra := declared(source) - modules):
-            problems.append(f"{path} pasa a saltarse por {sorted(extra)}")
-    return problems
-
-
-def checks_names(paths: list[str], read: Read, commit: str) -> set[str]:
-    return {name for p in paths for name in checks(read(commit, p))}
+def frozen_tests(paths: list[str], read: Read, base: str, head: str) -> list[str]:
+    """Un fichero protegido que ya está en main no cambia ni se borra: solo se añaden nuevos. Cualquier otra regla (que no
+    pierda comprobaciones, que no se salte…) se puede esquivar; si uno está mal, lo corrige un dueño."""
+    return [
+        f"{p} ya está en main: los tests protegidos no se cambian por PR, solo se añaden"
+        for p in paths
+        if p.casefold().startswith(PROTECTED) and read(base, p) is not None
+    ]
 
 
 def review_rules(text: str | None) -> str:
@@ -311,7 +252,7 @@ def orphaned(paths: list[str], modules: set[str], read: Read, base: str, head: s
 def modules_of(commit: str) -> set[str]:
     """Los módulos que los tests protegidos de ese commit piden con `importorskip`."""
     names = [n for d in PROTECTED for n in git("ls-tree", "-r", "-z", "--name-only", commit, "--", d).split("\0") if n]
-    return {m for n in names if n.endswith(".py") for m in declared(show(commit, n)) if m != "?"}
+    return {m for n in names if n.endswith(".py") for m in declared(show(commit, n))}
 
 
 def _final_job(text: str) -> list[str]:
@@ -362,10 +303,9 @@ def judge(paths: list[str], read: Read, base: str, head: str) -> list[str]:
     problems += [
         f"{p}: el código Python va en {', '.join(HOMES)}"
         for p in paths
-        if p.endswith(".py") and not p.startswith(HOMES) and p != READ_ONLY_HOOK and read(head, p) is not None
+        if p.endswith(".py") and not p.startswith(HOMES) and read(head, p) is not None
     ]
-    problems += lost_tests(paths, read, base, head)
-    problems += hollowed(paths, read, base, head)
+    problems += frozen_tests(paths, read, base, head)
     problems += [f"{p}: el stack de clase no se toca desde aquí" for p in paths if CLASS_STACK.search(p.casefold())]
     in_ci = any(kind(p) == "ci" for p in paths)
     if "CLAUDE.md" in paths and not in_ci:

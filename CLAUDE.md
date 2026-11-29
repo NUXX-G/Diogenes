@@ -277,11 +277,11 @@ Ninguno de los dos sabe lo suficiente para revisar PR, así que la revisión la 
   - tocar `docker/` ni `docker-compose.yml`;
   - cambiar `guardia.yml`, la cabecera o el trabajo final de `ci.yml`, ni `[tool.*]` de `pyproject.toml` (eso solo lo hace un dueño levantando la protección a mano);
   - bajar `minimo` o `cobertura`, subir `max_lineas`, añadir dependencias al núcleo o sacarle algo;
-  - borrar, vaciar o hacer que se salte un test protegido;
+  - cambiar, mover ni borrar un fichero protegido que ya esté en `main`: solo se añaden. Si uno está mal, lo corrige un dueño levantando la protección;
   - meter `conftest.py`, `os._exit`, binarios, enlaces, dependencias de fuera de PyPI o, en `core/` y `hands/`, supresiones de bandit o semgrep;
   - cambiar esta sección, si no es una PR de CI.
 - **Para fusionar**: cada veredicto cita el SHA revisado y se fusiona con `--match-head-commit <sha>`. Desde la fusión del bloque 1, `main` exige `ci` y `guardia`.
-- **Solo lectura**: los revisores no tienen Edit ni Write, y `.claude/hooks/solo_lectura.py` (en su definición) limita su Bash a mirar. El hook está probado solo como programa: el 29 de noviembre, en una sesión que ya estaba abierta, no actuó sobre los agentes. Hay que comprobarlo al abrir una sesión nueva; hasta entonces, lo que los limita en Bash es su encargo.
+- **Solo lectura**: los revisores y el atacante solo tienen Read, Grep y Glob; el verificador, además, WebFetch para leer la CI de GitHub por su cuenta. Ninguno tiene Bash. La sesión principal les deja el diff y el cuerpo de la PR en un fichero. Las definiciones se cargan al abrir la sesión.
 - **Riesgos aceptados por Nelson el 29 de noviembre de 2026** (solo estos tres; cualquier otro hallazgo cuenta):
   1. Cualquiera con permiso de escritura puede publicar un check llamado `ci` o `guardia` desde otra rama. Se cierra con una GitHub App propia cuyo check sea el obligatorio.
   2. El código de una PR corre en el mismo proceso que sus tests y puede falsear lo que informan. Se reduce con los revisores; no se cierra del todo.

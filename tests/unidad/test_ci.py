@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -222,39 +221,13 @@ def test_las_reglas_de_revision_solo_cambian_en_una_pr_de_ci() -> None:
     assert juzga([md, "scripts/ci/x.py"], {md: REGLAS}, {md: peor}) == []
 
 
-@pytest.mark.parametrize(
-    ("antes", "despues"),
-    [
-        ("def test_a():\n    assert f() == 1\n", "def test_a(): pass\n"),
-        ("def test_a():\n    assert x\n", "def test_a():\n    assert True\n"),
-        ("def test_a():\n    with pytest.raises(E): f()\n", "def test_a(): ...\n"),
-        ("class T:\n    def test_a(self):\n        assert x\n", "class T:\n    def test_a(self): return\n"),
-        (
-            "pytest.importorskip('core.trust')\ndef test_a(): assert x\n",
-            "pytest.importorskip('core.trsut')\ndef test_a(): assert x\n",
-        ),
-        ("def test_a(): assert x\n", "pytest.importorskip('core.nada')\ndef test_a(): assert x\n"),
-        ("def test_a(): assert x\n", "pytest.importorskip(r'core.nada')\ndef test_a(): assert x\n"),
-        ("def test_a(): assert x\n", "pytest.importorskip(('core.nada'))\ndef test_a(): assert x\n"),
-        ("def test_a(): assert x\n", "pytest.importorskip('core.' + 'nada')\ndef test_a(): assert x\n"),
-        (
-            "def test_a(): assert x\n",
-            "from pytest import importorskip\nimportorskip('core.nada')\ndef test_a(): assert x\n",
-        ),
-        ("def test_a(): assert x\n", "def test_a():\n    pytest.skip('x')\n    assert x\n"),
-        ("def test_a(): assert x\n", "@pytest.mark.skip\ndef test_a(): assert x\n"),
-        ("def test_a(): assert f() == 1\n", "def test_a(): f()\n"),
-        ("def test_a(): assert f() == 1\n", "def test_a(): print(f())\n"),
-        ("def test_a(): assert f() == 1\n", "def test_a(): assert 1 == 1\n"),
-        ("def test_a():\n    assert x\n    assert y\n", "def test_a():\n    assert x\n"),
-    ],
-)
-def test_un_test_protegido_no_se_vacia_ni_se_salta(antes: str, despues: str) -> None:
-    t, otro = "tests/seguridad/test_a.py", "tests/contrato/test_b.py"
-    assert juzga([t], {t: antes}, {t: despues})
-    assert juzga([t, otro], {t: antes}, {otro: despues})  # moverlo no lo disimula
-    assert juzga([t, otro], {t: antes}, {otro: antes}) == []
-    assert juzga([t], {t: antes}, {t: antes + "\ndef test_b():\n    assert y\n"}) == []
+@pytest.mark.parametrize("despues", ["def test_a(): pass\n", "def test_a(): assert x  # otro\n", "", None])
+@pytest.mark.parametrize("ruta", ["tests/seguridad/test_a.py", "tests/contrato/apoyo.py", "tests/fuzz/test_f.py"])
+def test_un_fichero_protegido_de_main_no_cambia(ruta: str, despues: str | None) -> None:
+    antes = {ruta: "def test_a(): assert x\n"}
+    nuevo = {} if despues is None else {ruta: despues}
+    assert any("ya está en main" in p for p in juzga([ruta], antes, nuevo))
+    assert juzga([ruta], {}, antes) == []  # añadirlo, sí
 
 
 def test_el_trabajo_final_de_ci_no_cambia() -> None:
@@ -382,7 +355,8 @@ def test_no_hay_mas_workflows_que_los_conocidos(otra: str) -> None:
 )
 def test_ficheros_que_no_pueden_estar(nunca: str) -> None:
     assert juzga([nunca], {}, {nunca: "x"})
-    assert juzga([nunca], {nunca: "x"}, {}) == []  # borrarlo sí vale
+    if not nunca.startswith(protegidos.PROTECTED):
+        assert juzga([nunca], {nunca: "x"}, {}) == []  # borrarlo sí vale
 
 
 @pytest.mark.parametrize("linea", ["os._exit(0)", "from os import _exit", "# pragma: no mutate", "# pragma: x no mutate", "# pragma no cover", "# PRAGMA: NO COVER", "# pragmano cover", "# pragmano branch", "# pragma: _no mutate block", "__test__ = False", "del test_x", "# pragma: no cover",
@@ -390,7 +364,8 @@ def test_ficheros_que_no_pueden_estar(nunca: str) -> None:
 @pytest.mark.parametrize("ruta", ["core/agent.py", "tests/unidad/test_x.py", "tests/seguridad/test_x.py"])
 def test_trampas_para_apagar_pruebas(linea: str, ruta: str) -> None:
     assert juzga([ruta], {ruta: "x = 1\n"}, {ruta: f"x = 1\n{linea}\n"})
-    assert juzga([ruta], {ruta: f"{linea}\n"}, {ruta: f"{linea}\ny = 2\n"}) == []
+    if not ruta.startswith(protegidos.PROTECTED):
+        assert juzga([ruta], {ruta: f"{linea}\n"}, {ruta: f"{linea}\ny = 2\n"}) == []
 
 
 def test_leer_con_una_codificacion_no_es_una_trampa() -> None:
@@ -413,27 +388,11 @@ def test_en_el_nucleo_no_se_callan_los_analizadores(linea: str) -> None:
         assert bool(juzga([ruta], {}, {ruta: f"x = 1  {linea}\n"})) is mal
 
 
-def test_los_tests_protegidos_no_desaparecen() -> None:
+def test_mover_un_test_protegido_es_borrarlo() -> None:
     a, b = "tests/seguridad/test_a.py", "tests/contrato/test_b.py"
-    dos = "def test_uno(): ...\nclass TestX:\n    async def test_dos(self): ...\n"
-    assert juzga([a], {a: dos}, {a: "def test_uno(): ...\n"})
-    assert juzga([a], {a: dos}, {})
-    assert juzga([a], {a: dos}, {a: "esto no es python("})
-    assert juzga([a, b], {a: dos}, {b: dos}) == []
-    fin = "tests/seguridad/a_test.py"
-    assert juzga([fin], {fin: "def test_uno(): ...\n"}, {})
-    caso = "class Caso(unittest.TestCase):\n    def test_x(self): ...\n"
-    assert juzga([a], {a: caso}, {a: "x = 1\n"})
-    repetido = "def test_uno(): assert 0\ndef test_uno(): ...\n"
-    assert juzga([a, b], {a: "def test_uno(): ...\n", b: "def test_uno(): ...\n"}, {a: repetido, b: "x = 1\n"})
-    ayuda = "tests/seguridad/ayuda.py"
-    homonimos = "class TestA:\n    def test_x(self): ...\nclass TestB:\n    def test_x(self): ...\n"
-    assert juzga([a], {a: homonimos}, {a: homonimos.replace("TestB", "OtraB")})
-    assert juzga([a], {a: homonimos}, {a: homonimos.split("class TestB")[0]})
-    assert juzga([a, ayuda], {a: dos}, {ayuda: dos})  # pytest no lo recoge ahí
-    assert juzga([a], {a: "def test_uno(): ...\n"}, {a: "def f():\n    def test_uno(): ...\n"})  # anidado
-    assert juzga([a, b], {a: "def test_uno(): ...\n", b: "def test_uno(): ...\n"}, {a: "def test_uno(): ...\n"})
-    assert juzga([a], {a: dos}, {a: dos + "def test_tres(): ...\n"}) == []
+    uno = "def test_uno(): assert x\n"
+    assert any("ya está en main" in p for p in juzga([a, b], {a: uno}, {b: uno}))
+    assert juzga([b], {a: uno}, {a: uno, b: uno}) == []
 
 
 @pytest.mark.parametrize(
@@ -1011,102 +970,17 @@ def test_orphaned_ve_los_paquetes() -> None:
     assert protegidos.orphaned(["core/otro/__init__.py"], {"core.web"}, read, "base", "cabeza") == []
 
 
-# --- el hook que deja a los revisores solo mirar ----------------------------------------------------------------------
-
-HOOK = RAIZ / ".claude/hooks/solo_lectura.py"
-
-
-def _hook(entrada: str) -> int:
-    return subprocess.run(
-        [sys.executable, "-I", str(HOOK)], input=entrada, text=True, capture_output=True, check=False
-    ).returncode
-
-
-def _bash(orden: str) -> int:
-    return _hook(json.dumps({"tool_name": "Bash", "tool_input": {"command": orden}}))
-
-
 @pytest.mark.parametrize(
-    "orden",
-    [
-        "git diff main..HEAD -- core/agent.py",
-        "git log --oneline -5",
-        "git show HEAD:CLAUDE.md",
-        "gh pr view 10 -R NUXX-G/Diogenes --json headRefOid",
-        "gh pr diff 10",
-        "gh pr checks 10",
-        "gh run view 123 --log",
-    ],
+    "agente", ["atacante", "revisor-idiomas", "revisor-logica", "revisor-seguridad", "revisor-tests"]
 )
-def test_el_hook_deja_mirar(orden: str) -> None:
-    assert _bash(orden) == 0
+def test_los_revisores_no_pueden_escribir_ni_ejecutar(agente: str) -> None:
+    datos = yaml.safe_load((RAIZ / f".claude/agents/{agente}.md").read_text(encoding="utf-8").split("---")[1])
+    assert datos["tools"] == "Read, Grep, Glob"
 
 
-@pytest.mark.parametrize(
-    "orden",
-    [
-        "",
-        "cat x",
-        "git push",
-        "git diff --output=x",
-        "git diff -o x",
-        "git -c core.pager=x diff",
-        "git diff --ext-diff",
-        "git diff --no-index a b",
-        "git diff --ext-dif",
-        "git diff //servidor/r/a CLAUDE.md",
-        "git diff C:/Windows/win.ini CLAUDE.md",
-        "git diff /etc/passwd CLAUDE.md",
-        "git diff ../otro CLAUDE.md",
-        "git diff a/../../b CLAUDE.md",
-        "git diff --cosa",
-        "gh pr view https://otro.example/x/1",
-        "git diff --outpu=x",
-        "git log -ox",
-        "gh run view 1 -cw",
-        "git log | sh",
-        "git log; rm x",
-        "git log && rm x",
-        "git log > x",
-        "git show $(rm x)",
-        "git show `rm x`",
-        "git log\nrm x",
-        "gh pr merge 10",
-        "gh pr comment 10",
-        "gh pr view 10 --web",
-        "gh api repos",
-        "gh pr review 10 --approve",
-        "gitdiff",
-        "git  'diff",
-    ],
-)
-def test_el_hook_bloquea_lo_demas(orden: str) -> None:
-    assert _bash(orden) == 2
-
-
-@pytest.mark.parametrize(
-    "entrada", ["", "{", "[]", "{}", '{"tool_name": "Bash"}', '{"tool_name": "Write", "tool_input": {}}']
-)
-def test_el_hook_ante_la_duda_bloquea(entrada: str) -> None:
-    assert _hook(entrada) == 2
-
-
-@pytest.mark.parametrize(
-    "agente", ["atacante", "revisor-idiomas", "revisor-logica", "revisor-seguridad", "revisor-tests", "verificador"]
-)
-def test_todos_los_revisores_llevan_el_hook(agente: str) -> None:
-    cabecera = (RAIZ / f".claude/agents/{agente}.md").read_text(encoding="utf-8").split("---")[1]
-    datos = yaml.safe_load(cabecera)
-    assert datos["tools"] == "Read, Grep, Glob, Bash"
-    (regla,) = datos["hooks"]["PreToolUse"]
-    assert regla["matcher"] == "Bash" and "solo_lectura.py" in regla["hooks"][0]["command"]
-    assert regla["hooks"][0]["command"].endswith("|| exit 2")  # sin Python o con un fallo, también bloquea
-
-
-def test_el_hook_se_puede_arreglar_en_una_pr_de_ci() -> None:
-    hook = ".claude/hooks/solo_lectura.py"
-    assert juzga([hook, "tests/unidad/test_ci.py"], {hook: "x = 1"}, {hook: "x = 2"}) == []
-    assert juzga([".claude/hooks/otro.py"], {}, {".claude/hooks/otro.py": "x = 1"})
+def test_el_verificador_lee_la_ci_por_su_cuenta() -> None:
+    datos = yaml.safe_load((RAIZ / ".claude/agents/verificador.md").read_text(encoding="utf-8").split("---")[1])
+    assert datos["tools"] == "Read, Grep, Glob, WebFetch"
 
 
 def test_semgrep_no_se_salta_carpetas() -> None:
