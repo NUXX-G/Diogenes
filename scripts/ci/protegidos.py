@@ -33,7 +33,7 @@ PYTEST_FILES = re.compile(
 )
 CI = re.compile(
     # Cualquier fichero oculto (.coveragerc, .bandit, .semgrepignore…) puede configurar una herramienta de la CI.
-    r"^scripts/ci/|(^|/)\.(?!env\.example$|gitignore$|python-version$)"
+    r"^scripts/ci/|/\.|^\.(?!env\.example$|gitignore$|python-version$)"
     r"|(^|/)(ruff\.toml|mypy\.ini|clippy\.toml|coverage\.toml)$"
 )
 # Lo que una PR de CI puede llevar además de la CI.
@@ -46,6 +46,7 @@ NEVER = re.compile(
     r"^(mutants/|\.hypothesis/|uv\.toml$)|(^|/)(conftest\.py|__pycache__/.*|[^/]+\.(egg-info|dist-info)/.*|pyproject\.toml/.*)$|^.+/pyproject\.toml$"
     r"|^tests/(seguridad|contrato|fuzz)/.*\.(ini|toml|cfg)$|\.(pyc|pyo|pyi|pyw|so|pyd|dll|dylib|pth)$"
 )
+READ_ONLY_HOOK = ".claude/hooks/solo_lectura.py"
 # El código Python vive en estas carpetas: un `hmac.py` o un `pyotp/` en la raíz suplantaría al de verdad.
 HOMES = ("core/", "hands/", "scripts/", "tests/", "modelos/", "android/", "docker/")
 # Formas de terminar o apagar las pruebas desde el propio código: ningún fichero puede ganar ninguna.
@@ -55,6 +56,8 @@ TRIPWIRES = re.compile(
     re.MULTILINE | re.IGNORECASE,
 )
 # Y en el núcleo tampoco supresiones de los analizadores.
+# Otras formas de saltarse un test.
+SKIPPERS = frozenset({"skip", "skipif", "skipIf", "skipUnless", "SkipTest", "Skipped", "xfail"})
 CLASS_STACK = re.compile(r"^docker(/|-compose\.ya?ml$)")
 # Suprimir un aviso en el producto es decisión del dueño, no de una PR.
 SUPPRESSIONS = re.compile(r"nosec|nosem", re.IGNORECASE)
@@ -182,43 +185,58 @@ def lost_tests(paths: list[str], read: Read, base: str, head: str) -> list[str]:
     return [f"desaparece el test protegido {name}" for name in sorted(before - after)]
 
 
-def declared(source: str | None) -> set[str]:
-    return set(re.findall(r"importorskip\(\s*[\"']([\w.]+)", source or ""))
-
-
-def checks(source: str | None) -> dict[str, int]:
-    """Cuántas comprobaciones (assert de algo que no sea una constante, o `raises`) lleva cada test."""
+def parsed(source: str | None) -> ast.Module:
     try:
-        tree = ast.parse(source or "")
+        return ast.parse(source or "")
     except (SyntaxError, ValueError):
-        return {}
-    found: dict[str, int] = {}
-    for node in ast.walk(tree):
+        return ast.Module(body=[], type_ignores=[])
+
+
+def declared(source: str | None) -> set[str]:
+    """Los módulos de los que depende que el fichero se salte. Un `importorskip` que no lleve un texto fijo, o cualquier
+    otra forma de saltar, sale como «?»."""
+    found = set()
+    for node in ast.walk(parsed(source)):
+        name = node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else ""
+        if name in SKIPPERS:
+            found.add("?")
+        if isinstance(node, ast.Call) and ast.unparse(node.func).endswith("importorskip"):
+            first = node.args[0] if node.args else None
+            fixed = isinstance(first, ast.Constant) and isinstance(first.value, str)
+            found.add(str(first.value) if isinstance(first, ast.Constant) and fixed else "?")
+    return found
+
+
+def checks(source: str | None) -> Counter[str]:
+    """Cuántas comprobaciones lleva cada test: `assert` de algo que se calcula, o `raises`."""
+    found: Counter[str] = Counter()
+    for node in ast.walk(parsed(source)):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
-            real = [x for x in ast.walk(node) if isinstance(x, ast.Assert) and not isinstance(x.test, ast.Constant)]
-            calls = [x for x in ast.walk(node) if isinstance(x, ast.Call)]
-            found[node.name] = found.get(node.name, 0) + len(real) + len(calls)
+            inside = list(ast.walk(node))
+            asserts = [x for x in inside if isinstance(x, ast.Assert)]
+            live = [x for x in asserts if any(isinstance(y, (ast.Name, ast.Call)) for y in ast.walk(x.test))]
+            raises = [x for x in inside if isinstance(x, ast.Call) and ast.unparse(x.func).endswith("raises")]
+            found[node.name] += len(live) + len(raises)
     return found
 
 
 def hollowed(paths: list[str], read: Read, base: str, head: str) -> list[str]:
-    """Un test protegido que ya existe no se vacía, ni pasa a saltarse por un módulo distinto."""
-    problems = []
-    for path in paths:
-        if not path.casefold().startswith(PROTECTED):
-            continue
-        before, after = read(base, path), read(head, path)
-        if before is None or after is None:
-            continue
-        if extra := declared(after) - declared(before):
+    """Un test protegido que ya existe no pierde comprobaciones ni pasa a saltarse por otro motivo, aunque se mueva."""
+    touched = [p for p in paths if p.casefold().startswith(PROTECTED)]
+    before: Counter[str] = sum((checks(read(base, p)) for p in touched), Counter())
+    after: Counter[str] = sum((checks(read(head, p)) for p in touched), Counter())
+    problems = [f"{name} pierde comprobaciones" for name in sorted(before - after)]
+    modules = {m for p in touched for m in declared(read(base, p))}
+    for path in touched:
+        source = read(head, path)
+        moved = set(checks(source)) & checks_names(touched, read, base)
+        if moved and (extra := declared(source) - modules):
             problems.append(f"{path} pasa a saltarse por {sorted(extra)}")
-        counts = checks(after)
-        problems += [
-            f"{path}: {name} se queda sin comprobar nada"
-            for name, n in checks(before).items()
-            if n and not counts.get(name, 1)
-        ]
     return problems
+
+
+def checks_names(paths: list[str], read: Read, commit: str) -> set[str]:
+    return {name for p in paths for name in checks(read(commit, p))}
 
 
 def review_rules(text: str | None) -> str:
@@ -292,9 +310,8 @@ def orphaned(paths: list[str], modules: set[str], read: Read, base: str, head: s
 
 def modules_of(commit: str) -> set[str]:
     """Los módulos que los tests protegidos de ese commit piden con `importorskip`."""
-    pattern = r"importorskip\(\s*[\"']([\w.]+)"
     names = [n for d in PROTECTED for n in git("ls-tree", "-r", "-z", "--name-only", commit, "--", d).split("\0") if n]
-    return {m for n in names if n.endswith(".py") for m in re.findall(pattern, show(commit, n) or "")}
+    return {m for n in names if n.endswith(".py") for m in declared(show(commit, n)) if m != "?"}
 
 
 def _final_job(text: str) -> list[str]:
@@ -345,7 +362,7 @@ def judge(paths: list[str], read: Read, base: str, head: str) -> list[str]:
     problems += [
         f"{p}: el código Python va en {', '.join(HOMES)}"
         for p in paths
-        if p.endswith(".py") and not p.startswith(HOMES) and read(head, p) is not None
+        if p.endswith(".py") and not p.startswith(HOMES) and p != READ_ONLY_HOOK and read(head, p) is not None
     ]
     problems += lost_tests(paths, read, base, head)
     problems += hollowed(paths, read, base, head)
@@ -386,7 +403,8 @@ def main(argv: list[str]) -> int:
     paths = changed(base, head)
     fork = git("merge-base", base, head).strip()
     problems = judge(paths, show, fork, head)
-    problems += orphaned(paths, modules_of(fork), show, fork, head)
+    # También los de la punta de main: una rama vieja no puede borrar un módulo del que ya dependen tests nuevos
+    problems += orphaned(paths, modules_of(fork) | modules_of(base), show, fork, head)
     problems += odd_modes(paths, git("ls-tree", "-r", "-z", head))
     print("\n".join(problems) or f"Guardia: en orden ({len(paths)} ficheros).")
     return 1 if problems else 0

@@ -16,9 +16,12 @@ ALLOWED = (
 )  # fmt: skip
 FORBIDDEN = re.compile(r"[;&|<>`$\n\r\\(){}*?!~#]")
 # Opciones que escriben o ejecutan otra cosa aunque la orden sea de mirar.
-DANGEROUS = re.compile(
-    r"^(--output|-o|--ext-diff|--textconv|--web|-w|--exec|--no-index|-c|-C|--git-dir|--work-tree)(=|$)"
-)
+SAFE_OPTIONS = frozenset(
+    {"--oneline", "--stat", "--name-only", "--name-status", "--no-color", "--json", "--jq", "-R", "--repo", "--log", "--job",
+     "--log-failed", "--cached", "--format", "--author", "--grep", "--", "--patch", "-p", "--no-merges", "--first-parent"}
+)  # fmt: skip
+# Rutas de fuera del repo: con ellas, git compara ficheros cualesquiera, también de otra máquina (\\\\servidor).
+OUTSIDE = re.compile(r"^/|^[A-Za-z]:|//|(^|/)\.\.(/|$)")
 
 
 def allowed(command: str) -> bool:
@@ -28,8 +31,12 @@ def allowed(command: str) -> bool:
         words = shlex.split(command)
     except ValueError:
         return False
-    if any(DANGEROUS.match(w) for w in words):
-        return False
+    for word in words:
+        option = word.split("=", 1)[0]
+        if word.startswith("-") and option not in SAFE_OPTIONS and not re.fullmatch(r"-\d{1,4}", word):
+            return False
+        if OUTSIDE.search(word):
+            return False
     return any(tuple(words[: len(prefix)]) == prefix for prefix in ALLOWED)
 
 

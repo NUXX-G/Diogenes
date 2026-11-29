@@ -281,13 +281,13 @@ Ninguno de los dos sabe lo suficiente para revisar PR, así que la revisión la 
   - meter `conftest.py`, `os._exit`, binarios, enlaces, dependencias de fuera de PyPI o, en `core/` y `hands/`, supresiones de bandit o semgrep;
   - cambiar esta sección, si no es una PR de CI.
 - **Para fusionar**: cada veredicto cita el SHA revisado y se fusiona con `--match-head-commit <sha>`. Desde la fusión del bloque 1, `main` exige `ci` y `guardia`.
-- **Solo lectura de verdad**: a los revisores, `.claude/hooks/solo_lectura.py` les bloquea todo Bash que no sea mirar.
+- **Solo lectura**: los revisores no tienen Edit ni Write, y `.claude/hooks/solo_lectura.py` (en su definición) limita su Bash a mirar. El hook está probado solo como programa: el 29 de noviembre, en una sesión que ya estaba abierta, no actuó sobre los agentes. Hay que comprobarlo al abrir una sesión nueva; hasta entonces, lo que los limita en Bash es su encargo.
 - **Riesgos aceptados por Nelson el 29 de noviembre de 2026** (solo estos tres; cualquier otro hallazgo cuenta):
   1. Cualquiera con permiso de escritura puede publicar un check llamado `ci` o `guardia` desde otra rama. Se cierra con una GitHub App propia cuyo check sea el obligatorio.
   2. El código de una PR corre en el mismo proceso que sus tests y puede falsear lo que informan. Se reduce con los revisores; no se cierra del todo.
   3. La mutación y la cobertura miden los tests y no son una barrera: `nucleo.py` rechaza las formas que hemos encontrado de esquivarlas, pero no demuestra que no haya más.
 - **Umbral** (decidido por Nelson el mismo día): bloquea todo hallazgo medio o peor. Lo bajo se apunta como sugerencia. Ni el autor ni los encargos a los revisores pueden subirlo.
-- **Cuánta revisión** (ídem), según el riesgo: completa y repetida hasta que no quede nada en seguridad, CI, correo, web y todo lo que ejecute acciones; en lo demás (i18n, documentación, instalador), una ronda completa y otra solo para confirmar los arreglos.
+- **Cuánta revisión** (también de Nelson), según el riesgo: completa y repetida hasta que no quede nada en seguridad, CI, correo, web y todo lo que ejecute acciones; en lo demás (i18n, documentación, instalador), una ronda completa y otra solo para confirmar los arreglos.
 - **Ojo con `gh`**: este clon tiene dos remotos y `gh` elige por defecto el de clase. Siempre `-R NUXX-G/Diogenes` y `git push personal`. Nada se sube a `clase`. El repo personal es público: ni datos personales ni nombres de equipos en commits, tests o PR.
 
 ## Hoja de ruta

@@ -95,6 +95,7 @@ def test_los_tests_protegidos_y_lo_que_los_apaga_no_se_mezclan(protegido: str, o
         "core/.semgrepignore",
         "core/ruff.toml",
         "hands/mypy.ini",
+        "core/.gitignore",
         ".coveragerc",
         "core/.coveragerc",
         ".cargo/config.toml",
@@ -233,11 +234,26 @@ def test_las_reglas_de_revision_solo_cambian_en_una_pr_de_ci() -> None:
             "pytest.importorskip('core.trsut')\ndef test_a(): assert x\n",
         ),
         ("def test_a(): assert x\n", "pytest.importorskip('core.nada')\ndef test_a(): assert x\n"),
+        ("def test_a(): assert x\n", "pytest.importorskip(r'core.nada')\ndef test_a(): assert x\n"),
+        ("def test_a(): assert x\n", "pytest.importorskip(('core.nada'))\ndef test_a(): assert x\n"),
+        ("def test_a(): assert x\n", "pytest.importorskip('core.' + 'nada')\ndef test_a(): assert x\n"),
+        (
+            "def test_a(): assert x\n",
+            "from pytest import importorskip\nimportorskip('core.nada')\ndef test_a(): assert x\n",
+        ),
+        ("def test_a(): assert x\n", "def test_a():\n    pytest.skip('x')\n    assert x\n"),
+        ("def test_a(): assert x\n", "@pytest.mark.skip\ndef test_a(): assert x\n"),
+        ("def test_a(): assert f() == 1\n", "def test_a(): f()\n"),
+        ("def test_a(): assert f() == 1\n", "def test_a(): print(f())\n"),
+        ("def test_a(): assert f() == 1\n", "def test_a(): assert 1 == 1\n"),
+        ("def test_a():\n    assert x\n    assert y\n", "def test_a():\n    assert x\n"),
     ],
 )
 def test_un_test_protegido_no_se_vacia_ni_se_salta(antes: str, despues: str) -> None:
-    t = "tests/seguridad/test_a.py"
+    t, otro = "tests/seguridad/test_a.py", "tests/contrato/test_b.py"
     assert juzga([t], {t: antes}, {t: despues})
+    assert juzga([t, otro], {t: antes}, {otro: despues})  # moverlo no lo disimula
+    assert juzga([t, otro], {t: antes}, {otro: antes}) == []
     assert juzga([t], {t: antes}, {t: antes + "\ndef test_b():\n    assert y\n"}) == []
 
 
@@ -1037,6 +1053,17 @@ def test_el_hook_deja_mirar(orden: str) -> None:
         "git -c core.pager=x diff",
         "git diff --ext-diff",
         "git diff --no-index a b",
+        "git diff --ext-dif",
+        "git diff //servidor/r/a CLAUDE.md",
+        "git diff C:/Windows/win.ini CLAUDE.md",
+        "git diff /etc/passwd CLAUDE.md",
+        "git diff ../otro CLAUDE.md",
+        "git diff a/../../b CLAUDE.md",
+        "git diff --cosa",
+        "gh pr view https://otro.example/x/1",
+        "git diff --outpu=x",
+        "git log -ox",
+        "gh run view 1 -cw",
         "git log | sh",
         "git log; rm x",
         "git log && rm x",
@@ -1074,3 +1101,24 @@ def test_todos_los_revisores_llevan_el_hook(agente: str) -> None:
     (regla,) = datos["hooks"]["PreToolUse"]
     assert regla["matcher"] == "Bash" and "solo_lectura.py" in regla["hooks"][0]["command"]
     assert regla["hooks"][0]["command"].endswith("|| exit 2")  # sin Python o con un fallo, también bloquea
+
+
+def test_el_hook_se_puede_arreglar_en_una_pr_de_ci() -> None:
+    hook = ".claude/hooks/solo_lectura.py"
+    assert juzga([hook, "tests/unidad/test_ci.py"], {hook: "x = 1"}, {hook: "x = 2"}) == []
+    assert juzga([".claude/hooks/otro.py"], {}, {".claude/hooks/otro.py": "x = 1"})
+
+
+def test_semgrep_no_se_salta_carpetas() -> None:
+    lineas = (RAIZ / ".semgrepignore").read_text(encoding="utf-8").splitlines()
+    assert all(linea.startswith("#") for linea in lineas)
+
+
+def test_una_rama_vieja_no_borra_un_modulo_del_que_dependen_tests_nuevos(repo: Path) -> None:
+    _escribe(repo, **{"core/web.py": "x = 1\n"})
+    fork = _commit(repo)
+    _escribe(repo, **{"tests/contrato/test_w.py": "import pytest\npytest.importorskip('core.web')\n"})
+    main = _commit(repo)
+    _git(repo, "checkout", "-q", fork)
+    _git(repo, "mv", "core/web.py", "core/web2.py")
+    assert protegidos.main([main, _commit(repo)]) == 1
