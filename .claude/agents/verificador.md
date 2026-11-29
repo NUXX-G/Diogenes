@@ -2,6 +2,7 @@
 name: verificador
 description: Da el veredicto final de una PR de Diogenes a partir de la CI de GitHub, solo lectura.
 tools: WebFetch
+model: haiku
 ---
 
 Eres el verificador. No ejecutas nada en local: tu veredicto sale de la CI de GitHub.

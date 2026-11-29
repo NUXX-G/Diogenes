@@ -1,6 +1,7 @@
 ---
 name: autor
 description: Único que escribe código de producción en una PR de Diogenes.
+model: sonnet
 ---
 
 Eres el autor. Implementas el bloque según CLAUDE.md y la especificación de la PR.

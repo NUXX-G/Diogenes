@@ -1,0 +1,110 @@
+# Plan y estado
+
+Este fichero es el estado del proyecto: se lee al empezar una tarea y se actualiza al acabarla. El alcance es el mismo del plan del 28 de noviembre de 2026 (los 25 bloques; su detalle, en `arquitectura.md` y `referencias.md`). Lo que cambia desde el 29 es **el orden y cómo se prueba**. No se quita ninguna función.
+
+Diogenes controla por voz y por texto cada dispositivo (PC, móvil, servidor y VPS), en Windows, Linux (X11 y Wayland), macOS y Android, en español y en inglés, para varios usuarios. La entrega de clase vive en su repo.
+
+## Cómo se ordena
+
+1. Cada etapa acaba en algo que se puede usar.
+2. Seguridad decente desde el principio: puerta de intención, confirmaciones, pánico y honestidad valen para todo, con cualquier modelo. Nada remoto (web, Telegram, correo, nodos) se enciende sin el núcleo conectado (etapa D).
+3. La etapa J endurece la seguridad a fondo, con rondas completas, cuando todo funciona.
+
+## Orden
+
+Entre paréntesis, el número de bloque del plan del 28 de noviembre.
+
+| Etapa | Bloques | Al acabar se puede | Estado |
+|---|---|---|---|
+| A. Base | `revision-y-ci` (1) | Trabajar barato y con CI | PR #10 abierta; falta subir lo último y fusionarla |
+| B. Varios cerebros | `proveedores-llm` (4): Ollama, servidores compatibles con OpenAI, Claude Code, OpenCode y Codex por CLI; catálogo, reparto por tarea y por hardware, caída de uno a otro; modo juego | Elegir con qué piensa | Ver abajo |
+| C. Presencia | `voz` (9), `overlay` (21), `personalidad-memoria` (20), `i18n` (3) | Hablarle, verlo y que recuerde, en los dos idiomas | Pendiente |
+| D. Confianza | `confianza` (2): núcleo conectado, usuarios, passkeys y TOTP, recuperación, deshacer, auditoría, privacidad | Encender lo remoto con seguridad decente | Núcleo en `feat/nucleo`, tests en `tests/confianza`; sin conectar |
+| E. Manos | `sistema` (7), `vision` y `watch_for` (16), `dieta-prompt` (15: sistema ≤ 700 tokens, herramientas ≤ 900, 200 órdenes por idioma) | Control casi completo de Windows y Linux | Pendiente |
+| F. Fuera de casa | `web` (5: PWA con chat, aprobaciones con passkey y Web Push), `telegram` (14), `avisos` y no molestar (19), `panel` (18) | Usarlo desde el móvil | Pendiente; pide D |
+| G. Vida diaria | `correo` (6: Gmail OAuth, IMAP/SMTP, Calendar, contactos), `home-assistant` (8; `casa-sim` solo como doble), `rutinas` (11), `documentos` (12), `husk-plugins` (22) | Correo, calendario, casa, rutinas, documentos y plugins | Pendiente; pide D |
+| H. Producto | `escritorio` (10: app, instaladores sin firma de pago con SHA-256 y minisign, guía de primera apertura, migraciones), `copias` y cifrado en reposo (17), licencia y `SECURITY.md` | Instalarlo en otro PC. **v0.1**: se para y se usa una semana | Pendiente |
+| I. Todos los dispositivos | `nodos` (13: demonio en Rust, cerebro en el servidor, actualizaciones firmadas), `app-android` (23), `atajos-iphone` (24), `macos` (25) | Servidor, VPS, móvil y Mac | Pendiente; pide D |
+| J. Seguridad a fondo | Todo lo anterior: atacantes, fuzzing, mutación, nodos y canales robados | Confiar en ello | Pendiente; se alimenta de «Deuda de seguridad» |
+
+### Etapa B, pieza a pieza
+
+| Pieza | Estado |
+|---|---|
+| B1. Servidores compatibles con OpenAI (locales, LAN y nube) | Pendiente |
+| B2. Claude Code por CLI, con la sesión del dueño y sin herramientas propias | Pendiente |
+| B3. Catálogo `configuracion/modelos.json`, caída de un modelo a otro y `/modelo` | Pendiente |
+| B4. Reparto por tarea y por hardware (GPU), modo juego | Pendiente |
+| B5. OpenCode y Codex por CLI | Pendiente; hay que comprobar cómo apagarles las herramientas |
+| B6. Dar a un agente CLI tareas de programar en una carpeta elegida, con permiso | Pendiente; pide D |
+| B7. Filtro de datos antes de mandar a la nube | Pendiente |
+
+## Cómo se prueba
+
+Cuatro escalones. Cada pieza pasa el 1 y el 2; cada etapa, además, el 3; D, F, G, I y J, también el 4.
+
+1. **Unidad** (segundos, sin red): `pytest` con dobles. Cada pieza trae sus tests: lo legítimo funciona, lo malo no ocurre y cancelar a medias no deja nada colgado. Mientras se trabaja, solo los tests afectados; la batería entera, una vez antes del commit.
+2. **Banco de órdenes** (`python -m core.bench`, modelo simulado): nada se vuelve más lento ni gasta más llamadas.
+3. **De verdad**: una lista corta por etapa, en el PC y mirando el resultado. Se apunta aquí la fecha y qué falló. Lo que no se ha probado así se escribe «sin probar».
+4. **Ataques**: un revisor de seguridad y un atacante sobre el diff, dos rondas como mucho. Lo explotable se convierte en test.
+
+### Prueba real de cada etapa
+
+| Etapa | Se da por buena si… |
+|---|---|
+| B | «abre la calculadora», «busca mochis en YouTube» y «cierra la calculadora» salen con Ollama, con un servidor OpenAI y con Claude; al apagar el primero contesta el siguiente; `/parar` corta una llamada en marcha |
+| C | 20 órdenes habladas por idioma, al menos 18 entendidas; el pánico calla la voz; si el overlay se cierra, Diogenes sigue; recuerda un dato tras reiniciar y lo olvida si se le pide |
+| D | Los tests de `tests/contrato` y `tests/seguridad` sin saltos; ninguna herramienta se ejecuta sin pasar por el núcleo; un correo o una web con órdenes no consigue nada |
+| E | 10 tareas en 10 apps no vistas antes, en Windows y en Linux (X11 y Wayland) |
+| F | Desde el móvil: pedir, aprobar con passkey y cortar con pánico; un chat ajeno y un token robado no consiguen nada |
+| G | Leer y responder un correo de prueba confirmando; encender una luz; una rutina a su hora; preguntar por un documento |
+| H | Instalar, actualizar y desinstalar en un Windows y un Linux limpios; restaurar una copia |
+| I | Mandar una orden a cada dispositivo y quitarle el permiso a uno |
+| J | Una ronda completa sin nada explotable abierto |
+
+### Pruebas reales hechas
+
+Ninguna todavía con este plan.
+
+## Deuda de seguridad
+
+Lo no explotable se apunta aquí en vez de bloquear.
+
+- Núcleo: 317 mutantes vivos en la última pasada de mutmut (29 de noviembre). Los de `policy`, `guardian`, `approvals` y `factors` se miran en D; el resto, en J.
+- Lo que sale hacia un modelo en la nube aún no se filtra (B7): por eso ninguno está encendido por defecto.
+
+## Detalle de los bloques (plan del 28 de noviembre)
+
+El estado que manda es el de «Orden».
+
+**Hecho antes de este plan** (PR #1 a #9): `hands-mcp` con apps, web, navegador por CDP, cierres y multimedia; router, planificador, puerta de intención, honestidad, pánico; recetas y alias; banco de medición; 6 hilos y precarga. Las cifras, en Rendimiento en CPU y en `modelos/latencia.md`.
+
+| N.º | Bloque | Estado |
+|---|---|---|
+| 1 | `feat/revision-y-ci`: agentes, CI en tres SO, guardia, `main` protegida, análisis, traducciones | En curso |
+| 2 | `feat/confianza`: núcleo pequeño y auditable, multiusuario, passkeys y TOTP, recuperación, deshacer, auditoría firmada, privacidad, ataques | Borrador del autor |
+| 3 | `feat/i18n`: todo lo existente en español e inglés, `README.en.md` | Pendiente |
+| 4 | `feat/proveedores-llm`: catálogo, enrutador por hardware, agentes CLI (Claude Code, Codex, OpenCode), modo juego | Pendiente |
+| 5 | `feat/web`: PWA con chat, aprobaciones con passkey y avisos Web Push | Pendiente |
+| 6 | `feat/correo`: Gmail OAuth, IMAP/SMTP, Calendar, contactos | Pendiente |
+| 7 | `feat/sistema`: control casi completo del PC en Windows y Linux (X11 y Wayland) | Pendiente |
+| 8 | `feat/home-assistant`: dispositivos reales; `casa-sim` solo como doble | Pendiente |
+| 9 | `feat/voz`: push-to-talk, palabra de activación, STT y TTS en los dos idiomas | Pendiente |
+| 10 | `feat/escritorio`: app de escritorio, instaladores sin firma de pago (GitHub Releases, SHA-256 y minisign, guía de primera apertura con capturas en los dos README) y migraciones | Pendiente |
+| — | **Hito v0.1**: del 1 al 10. Se para, se avisa y se usa una semana | Pendiente |
+| 11 | `feat/rutinas` | Pendiente |
+| 12 | `feat/documentos` | Pendiente |
+| 13 | `feat/nodos`: demonio en Rust, cerebro en el servidor, actualizaciones firmadas | Pendiente |
+| 14 | `feat/telegram` | Pendiente |
+| 15 | `perf/dieta-prompt` (sistema ≤ 700 tokens, herramientas ≤ 900, 200 órdenes por idioma) | Pendiente |
+| 16 | `feat/vision` y `watch_for` | Pendiente |
+| 17 | `feat/copias` y cifrado en reposo | Pendiente |
+| 18 | `feat/panel` completo en la web | Pendiente |
+| 19 | `feat/avisos` y no molestar | Pendiente |
+| 20 | `feat/personalidad-memoria` | Pendiente |
+| 21 | `feat/overlay` (Capri solo como referencia de diseño) | Pendiente |
+| 22 | `feat/husk-plugins` | Pendiente |
+| 23 | `feat/app-android`: solo para controlar el móvil con accesibilidad | Pendiente |
+| 24 | `feat/atajos-iphone`: Atajos de Apple contra el cerebro, nivel limitado. Controlar un iPhone no se puede | Pendiente |
+| 25 | `feat/macos`: Accessibility, CGEvent, Vision, Keychain y app de escritorio | Pendiente |
+| — | `docs/licencia` y `SECURITY.md` (propuesta; la licencia la elegimos nosotros), antes de la v0.1 | Pendiente |
