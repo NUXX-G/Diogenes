@@ -143,8 +143,32 @@ class WindowsBody:
             return (), ()
         useful = [e for e in found if e.role != "text" and not (e.role == "button" and _frame(e.name))][:MAX_CONTROLS]
         self._elements = dict(enumerate(useful, 1))
-        controls = tuple(Control(i, e.name, e.role, e.value, e.password) for i, e in self._elements.items())
+        controls = tuple(
+            Control(i, e.name, e.role, e.value, e.password, self._state(e)) for i, e in self._elements.items()
+        )
         return controls, tuple(e.name for e in found if e.role == "text")[:25]
+
+    @staticmethod
+    def _state(element: Any) -> str:
+        import uiautomation as uia
+
+        control, ids, said = element.handle, uia.PatternId, []
+        try:
+            if (toggle := control.GetPattern(ids.TogglePattern)) is not None:
+                said.append(("sin marcar", "marcado", "a medias")[int(toggle.ToggleState)])
+            if (item := control.GetPattern(ids.SelectionItemPattern)) is not None and item.IsSelected:
+                said.append("seleccionado")
+            if (fold := control.GetPattern(ids.ExpandCollapsePattern)) is not None and int(
+                fold.ExpandCollapseState
+            ) == 1:
+                said.append("desplegado")
+            if control.HasKeyboardFocus:
+                said.append("con el foco")
+            if not control.IsEnabled:
+                said.append("desactivado")
+        except Exception:  # noqa: BLE001  (un control que se va mientras se lee no tiene estado)
+            return ""
+        return ", ".join(said)
 
     def _rect(self, hwnd: int) -> tuple[int, int, int, int]:
         from ctypes import wintypes
@@ -205,14 +229,21 @@ class WindowsBody:
         return str(await self._run(self._click, move))
 
     def _click(self, move: Move) -> str:
+        try:
+            return self._really_click(move)
+        except Exception as exc:  # noqa: BLE001  (se dice y se prueba otra cosa)
+            return f"No se deja pulsar ({type(exc).__name__})."
+
+    def _really_click(self, move: Move) -> str:
         if move.id:
             element = self._elements.get(move.id)
             if element is None or self._uia is None:
                 return "Ese control ya no está."
             if str(getattr(element.handle, "Name", element.name))[:100] != element.name:
                 return "Ese control ha cambiado."
-            self._uia.press(element)
+            self._press(element)
             time.sleep(0.25)
+            self._cursor = self._position()  # algunas apps solo se dejan pulsar con el ratón
             return f"He pulsado «{element.name}»."
         if move.point is None or self._win is None or not self._same():
             return "No puedo pulsar ahí."
@@ -226,6 +257,21 @@ class WindowsBody:
         time.sleep(0.5)
         return f"He pulsado donde está «{move.target[:40]}»."
 
+    def _press(self, element: Any) -> None:
+        import uiautomation as uia
+
+        control = element.handle
+        fold = (
+            control.GetPattern(uia.PatternId.ExpandCollapsePattern)
+            if element.role in ("combobox", "menuitem", "button")
+            else None
+        )
+        if fold is not None and control.GetPattern(uia.PatternId.InvokePattern) is None:
+            fold.Collapse() if int(fold.ExpandCollapseState) == 1 else fold.Expand()
+            return
+        assert self._uia is not None
+        self._uia.press(element)
+
     async def type(self, view: View, move: Move) -> str:
         return str(await self._run(self._type, move))
 
@@ -236,8 +282,12 @@ class WindowsBody:
         if element is not None and element.password:
             return "Es un campo de contraseña."
         if element is not None and self._uia is not None and "\n" not in move.text:
-            self._uia.write(element, move.text)
-            return "Escrito."
+            try:
+                self._uia.write(element, move.text)
+                return "Escrito."
+            except Exception:  # noqa: BLE001  (no se deja: se le da el foco y se teclea)
+                element.handle.SetFocus()
+                time.sleep(0.15)
         if move.point is not None:
             self._click(Move("pulsa", move.target, point=move.point))
         if not self._same():

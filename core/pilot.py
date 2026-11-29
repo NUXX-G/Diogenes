@@ -69,6 +69,7 @@ class Control:
     role: str = "button"
     value: str = ""
     secret: bool = False
+    state: str = ""  # marcado, sin marcar, seleccionado, desplegado, con el foco…
 
 
 @dataclass(frozen=True)
@@ -126,7 +127,9 @@ class Body(Protocol):
 class Brain(Protocol):
     async def next(self, goal: str, view: View, past: list[Past], note: str) -> list[Move]: ...
     async def point(self, view: View, target: str) -> tuple[float, float] | None: ...
-    async def check(self, goal: str, view: View, claim: str) -> str | None: ...  # lo que se ve si está conseguido
+    async def check(
+        self, goal: str, view: View, first: str
+    ) -> tuple[str, str] | None: ...  # (qué se ve, la prueba citada)
 
 
 Ask = Callable[[str], Awaitable[bool]]
@@ -135,6 +138,15 @@ Ask = Callable[[str], Awaitable[bool]]
 def _says(text: str, words: tuple[str, ...]) -> str | None:
     padded = f" {normalize(text)} "
     return next((w for w in words if f" {w} " in padded), None)
+
+
+def backed(proof: str, view: View) -> bool:
+    """¿Está de verdad en la pantalla lo que se cita como prueba? Sin lista ni textos (un juego) no se puede saber: vale la vista."""
+    if not view.controls and not view.texts:
+        return True
+    wanted = normalize(proof)
+    seen = [*view.texts, *(f"{c.name} {c.value} {c.state}" for c in view.controls), view.title]
+    return len(wanted) > 0 and any(f" {wanted} " in f" {normalize(s)} " for s in seen)
 
 
 class Rules:
@@ -198,7 +210,7 @@ class Pilot:
             return end(False, "He parado: has cogido el ratón o el teclado.")
 
     async def _drive(self, goal: str, past: list[Past], end: Callable[[bool, str], Outcome], started: float) -> Outcome:
-        still, doubts, waits, looked, note = 0, 0, 0, 0, ""
+        still, doubts, waits, looked, note, first = 0, 0, 0, 0, "", ""
         for _ in range(self._max_steps):
             if time.monotonic() - started > self._max_seconds:
                 return end(False, f"Se me acaba el tiempo. {_summary(past)}")
@@ -207,10 +219,11 @@ class Pilot:
             view = await self._body.look(image=still >= STUCK)
             if not view.controls and view.image is None:  # un juego, un vídeo: no hay lista, solo la vista
                 view = await self._body.look(image=True)
+            first = first or view.mark
             # antes de pensar más pasos: ¿ya está? Si no se mira, sigue pulsando y estropea lo conseguido
             if past and past[-1].changed and past[-1].move.kind != "abre" and len(past) != looked:
                 looked = len(past)
-                if (seen := await self._brain.check(goal, await self._body.look(image=True), "")) is not None:
+                if (seen := await self._done(goal, first)) is not None:
                     return end(True, seen)
             batch = (await self._brain.next(goal, view, past, note))[:MAX_BATCH] or [Move("mira")]
             note = ""
@@ -225,17 +238,15 @@ class Pilot:
                 if move.kind == "pregunta":
                     return end(False, move.text or move.why or "¿Qué quieres que haga?")
                 if move.kind == "imposible" and past:
-                    seen = await self._brain.check(goal, await self._body.look(image=True), "")
+                    seen = await self._done(goal, first)
                     if seen is not None:
                         return end(True, seen or move.text)  # se ha liado al decirlo, pero se ve conseguido
                 if move.kind == "imposible":
                     return end(False, f"No puedo: {move.text or move.why}. {_summary(past)}")
                 if move.kind == "hecho":
                     # no se afirma lo que no se ve: lo confirma otra mirada, con imagen y sin saber qué se ha hecho
-                    if (
-                        seen := await self._brain.check(goal, await self._body.look(image=True), move.text)
-                    ) is not None:
-                        return end(True, move.text or seen or "Hecho.")
+                    if (seen := await self._done(goal, first)) is not None:
+                        return end(True, seen)
                     doubts += 1
                     if doubts > 2:
                         return end(
@@ -273,6 +284,14 @@ class Pilot:
             if len(past) >= self._max_steps:
                 break
         return end(False, f"He llegado al límite de pasos. {_summary(past)}")
+
+    async def _done(self, goal: str, first: str) -> str | None:
+        """¿Se ve conseguido? El modelo tiene que citar la prueba y el código comprueba que está en la pantalla."""
+        view = await self._body.look(image=True)
+        found = await self._brain.check(goal, view, first)
+        if found is None or not backed(found[1], view):
+            return None
+        return found[0]
 
     def _hold(self) -> None:
         if self._body.owner_active():

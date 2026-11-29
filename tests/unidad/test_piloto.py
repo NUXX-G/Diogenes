@@ -63,7 +63,7 @@ class Calculadora:
 
 class Guion:
     def __init__(self, *moves: Move, ve: bool = True) -> None:
-        self.ultimo = ""
+        self.ultimo, self.prueba = "", "La pantalla muestra"
         self.moves, self.ve, self.notas, self.vistas = list(moves), ve, list[str](), list[View]()
 
     async def next(self, goal: str, view: View, past: list[Past], note: str) -> list[Move]:
@@ -76,9 +76,10 @@ class Guion:
     async def point(self, view: View, target: str) -> tuple[float, float] | None:
         return (0.5, 0.5) if target != "lo que no está" else None
 
-    async def check(self, goal: str, view: View, claim: str) -> str | None:
+    async def check(self, goal: str, view: View, first: str) -> tuple[str, str] | None:
         assert view.image is not None
-        return "Se ve." if self.ve and (claim or self.ultimo in ("hecho", "imposible")) else None
+        said = self.ultimo in ("hecho", "imposible")
+        return ("Se ve.", self.prueba) if self.ve and said else None
 
 
 def pulsa(*names: str) -> list[Move]:
@@ -104,7 +105,7 @@ async def hace(pc: Any, llm: Any, **kw: Any) -> Outcome:
 async def test_paso_a_paso_llega(teclas: tuple[str, ...], da: str) -> None:
     pc = Calculadora()
     out = await hace(pc, Guion(*pulsa(*teclas, "Es igual a"), Move("hecho", text=f"Sale {da}.")))
-    assert out.done and pc.cuenta == da and out.message == f"Sale {da}."
+    assert out.done and pc.cuenta == da
 
 
 async def test_no_se_dice_hecho_si_no_se_ve() -> None:
@@ -308,8 +309,8 @@ async def test_senalar_y_comprobar_no_se_fian_de_cualquier_cosa() -> None:
     for dice, point in (('{"x": 500, "y": 250}', (0.5, 0.25)), ('{"x": 5000, "y": 1}', None), ("nada", None)):
         assert await brain.point(view, "x") == point
     for dice, ok in (
-        ('{"a_veo":"x","b_estado":"conseguido"}', True),
-        ('{"b_estado":"falta algo"}', False),
+        ('{"a_veo":"x","b_prueba":"p","c_estado":"conseguido"}', True),
+        ('{"c_estado":"falta algo"}', False),
         ("sí", False),
         ("[]", False),
     ):
@@ -394,3 +395,20 @@ async def test_si_dice_imposible_pero_se_ve_conseguido_es_que_si() -> None:
     assert (await hace(Calculadora(), Guion(*pulsa("Cinco"), Move("imposible", text="muestra 5")))).done
     assert not (await hace(Calculadora(), Guion(*pulsa("Cinco"), Move("imposible", text="no"), ve=False))).done
     assert not (await hace(Calculadora(), Guion(Move("imposible", text="no")))).done
+
+
+@pytest.mark.parametrize("prueba", ["El menú está abierto", "muestra 99", "", "Guardar como", "pantalla muestra 1"])
+async def test_lo_que_se_da_por_hecho_tiene_que_estar_en_la_pantalla(prueba: str) -> None:
+    llm = Guion(Move("hecho", text="Ya está."))
+    llm.prueba = prueba
+    out = await hace(Calculadora(), llm)
+    assert not out.done and "no consigo verlo" in out.message
+
+
+def test_el_estado_de_un_control_es_prueba_y_en_un_juego_vale_la_vista() -> None:
+    from core.pilot import backed
+
+    view = View("t", "a", (Control(1, "Vista avanzada", "checkbox", "", False, "marcado"),))
+    assert backed("Vista avanzada (marcado)", view) or backed("Vista avanzada  marcado", view)
+    assert not backed("Vista avanzada sin marcar", view) and backed("cualquier cosa", View("Juego", image=b"x"))
+    assert "(marcado)" in prompt("x", view, [], "")

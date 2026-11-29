@@ -103,7 +103,7 @@ def prompt(goal: str, view: View, past: list[Past], note: str) -> str:
         rows.append("Controles:")
         for c in view.controls[:MAX_CONTROLS]:
             value = "" if c.secret or not c.value else f" = «{_clean(c.value)}»"
-            rows.append(f"- {_clean(c.name)} [{c.role}]{value}")
+            rows.append(f"- {_clean(c.name)} [{c.role}]{value}{f' ({c.state})' if c.state else ''}")
     if view.texts:
         rows.append("Textos: " + " · ".join(_clean(t, 120) for t in view.texts[:20]))
     if not view.controls:
@@ -174,25 +174,28 @@ class OllamaBrain:
         x, y = int(found[0]) / 1000, int(found[1]) / 1000
         return (x, y) if 0 <= x <= 1 and 0 <= y <= 1 else None
 
-    async def check(self, goal: str, view: View, claim: str) -> str | None:
+    async def check(self, goal: str, view: View, first: str) -> tuple[str, str] | None:
         """Otra mirada, sin saber qué se ha hecho ni qué se dice que se ha hecho."""
         form = {
             "type": "object",
             "properties": {
                 "a_veo": {"type": "string", "maxLength": 200},
-                "b_estado": {"enum": ["conseguido", "falta algo"]},
+                "b_prueba": {"type": "string", "maxLength": 80},
+                "c_estado": {"enum": ["conseguido", "falta algo"]},
             },
-            "required": ["a_veo", "b_estado"],
+            "required": ["a_veo", "b_prueba", "c_estado"],
         }
         seen = prompt(goal, view, [], "").split("YA HECHO:")[0]
         text = (
             f"{seen}\nEl dueño pidió el objetivo de arriba. Mira cómo está AHORA la pantalla y di qué se ve. Si lo pedido ya se ve hecho, o "
             "el resultado que pedía ya está en la pantalla, el estado es «conseguido». Si falta un paso (por ejemplo, la cuenta está escrita "
-            "pero sin calcular) o no se ve, «falta algo». En a_veo, di el resultado o cómo ha quedado, en una frase."
+            "pero sin calcular) o no se ve, «falta algo». En a_veo, di el resultado o cómo ha quedado, en una frase. En b_prueba, copia LITERALMENTE de la lista de arriba el texto o el control (con su estado) que lo demuestra."
         )
         try:
             data = json.loads(await self._chat(self._body(self._model, text, view.image, form, 260)))
-            return _clean(str(data.get("a_veo", "")), 200) or "Hecho." if data.get("b_estado") == "conseguido" else None
+            if data.get("c_estado") != "conseguido":
+                return None
+            return _clean(str(data.get("a_veo", "")), 200) or "Hecho.", _clean(str(data.get("b_prueba", "")), 80)
         except (ValueError, AttributeError):
             return None
 
