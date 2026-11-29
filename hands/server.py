@@ -20,6 +20,7 @@ from dotenv import load_dotenv
 from mcp.server.mcpserver import MCPServer
 from starlette.types import ASGIApp
 
+from core import privacy
 from hands.actionlog import ActionLog
 from hands.apps import desktop, discovery, launcher
 from hands.apps.cache import DEFAULT_PATH, DEFAULT_TTL_SECONDS, IndexCache
@@ -617,6 +618,7 @@ async def serve(index: AppIndex, token: str, port: int, actions: ActionLog, db_p
 
 def main() -> None:
     load_dotenv()
+    privacy.silence()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     if os.environ.get("DIOGENES_MODE", "clase") != "personal":
         sys.exit(

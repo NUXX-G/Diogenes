@@ -38,6 +38,17 @@ Bases: **Windows-MCP** (MIT) no se mete entero: manda telemetría a PostHog de s
 
 Falta para cerrar el hito 0: arreglar el guion de secuencias y repetir; paso a paso en vez de secuencia; menú de Papers, Please a 1280 px y esperando a que la imagen esté quieta; GUI-Owl 8B en más apps; elegir modelo según gráfica; Linux en WSL; escribir la decisión.
 
+**Hecho después, sin tocar el escritorio**: `core/pilot.py` (mirar, decidir un paso, comprobar, repetir), `core/pilot_brain.py` (respuestas con esquema: el modelo solo puede nombrar controles que existen; `choose` elige modelo por gráfica y memoria), `hands/pilot_windows.py` (**sin ejecutar nunca**), `core/privacy.py` (telemetría apagada en onnxruntime, Hugging Face, Chrome y demás). Agent-S: se aprovecha la idea de reflexionar tras cada paso. UFO: descartado, trae telemetría. openWakeWord: código Apache, pero sus modelos son no comerciales y no hay «Diogenes»; habrá que entrenar uno propio.
+
+#### Reglas de la noche (cuando Nelson dé permiso)
+
+- **Brave no se toca**: ni cerrar, ni pestañas, ni foco, ni leer, ni capturar (`untouchable=("brave.exe",)`). Antes de empezar se apuntan sus ventanas, y si cambia alguna se para todo.
+- Solo apps que no guarden nada suyo (Calculadora, Paint, Mapa de caracteres, WordPad o un editor con archivo propio en una carpeta de pruebas). Nada de Bloc de notas, Configuración suya, correo, mensajería ni cuentas. Los juegos, solo si no se pisa una partida.
+- Se cierra solo lo que se abrió. Sin `taskkill` por nombre. Nada se borra, se instala en el sistema, se descarga de sitios sin certificado, se envía ni se publica. Sin fusionar en `main`.
+- Si se mueve el ratón o el teclado, se para. Cada tarea, con tope de pasos y de tiempo. Cada pieza, con commit y con «Por dónde vamos» al día.
+- Orden: 0 (cerrar con medidas) → 1 (apps) → 3 (voz: medir con audio sintético, entrenar «Diogenes») → 4 (menús de un juego) → Linux en WSL. El 2 (navegador con su cuenta) **no** se hace sin él: usa Brave.
+- Cada medida con 20 tareas o más, en apps distintas, y contando también lo que sale mal.
+
 **Ojo al probar**: el Bloc de notas reabre las notas del dueño, y Configuración puede ser la suya. Solo apps que no guarden nada suyo. Pendiente de cerrar además: `fix/sin-preguntas` y `fix/prueba-escritorio` (locales, sin subir) y la firma del registro de auditoría, que acepta un carácter de relleno cambiado.
 
 ## Cómo se ordena

@@ -20,6 +20,7 @@ from playwright.async_api import Browser, BrowserContext, Page, Playwright, asyn
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from core import privacy
 from hands.browser.service import BrowserUnavailable, ClickIntercepted
 
 DEFAULT_PORT = 9222
@@ -49,6 +50,7 @@ def launch_args(executable: Path, profile: Path, port: int) -> list[str]:
         "--remote-debugging-address=127.0.0.1",
         f"--user-data-dir={profile.resolve()}",
         "--no-first-run",
+        *privacy.CHROME,
         "--no-default-browser-check",
     ]
 

@@ -16,6 +16,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+from core import privacy
 from core.voice.text import after_wake_word, sentences, speakable
 
 RATE = 16000
@@ -204,6 +205,7 @@ class Recorder:
 
 def main() -> int:
     try:
+        privacy.silence_onnx()
         mouth, ears = Mouth(), Ears()
     except Exception as exc:  # noqa: BLE001  (se avisa y se sigue)
         emit(ev="error", texto=f"la voz no arranca ({type(exc).__name__}: {str(exc)[:120]})")

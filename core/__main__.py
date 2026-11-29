@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 from dotenv import load_dotenv
 from keyring.errors import KeyringError
 
-from core import instant
+from core import instant, privacy
 from core.agent import PANIC_TOOL, TOOL_LABELS, Agent, Step
 from core.app import Hands, Presence
 from core.gate import Gate, GuardedTools, is_security_command, split_command
@@ -248,6 +248,7 @@ def main(argv: list[str] | None = None) -> int:
     if not (args.texto or args.voz or args.personaje or args.todo):
         parser.error("elige --todo, --texto, --voz o --personaje")
     load_dotenv()
+    privacy.silence()
     try:
         return asyncio.run(_run(args))
     except KeyboardInterrupt:
