@@ -49,7 +49,7 @@ Que Diogenes vea imágenes y vídeo, también en directo. Piezas, en orden:
 
 | Pieza | Al acabar se puede |
 |---|---|
-| V1. Modelo de visión local en el catálogo (nivel `vision`), elegido por la memoria de la gráfica; se descarga de ella en modo juego | «¿Qué hay en esta foto?», con un archivo o lo copiado |
+| V1. Modelo de visión local (`vision` en `modelos.json`, Qwen3-VL 4B). **Hecha**, dos rondas; sin probar con fotos reales ni el portapapeles de verdad. Falta elegirlo por la memoria de la gráfica | «¿Qué hay en la foto X?», con un archivo o lo copiado |
 | V2. Pantalla: captura de una ventana o un monitor y OCR | «¿Qué error sale aquí?»; leer apps sin interfaz accesible |
 | V3. Cámara: una foto al pedirla | «¿Qué tengo en la mano?» |
 | V4. Tiempo real: cámara, ventana o vídeo en marcha. Detección de cambios barata en cada fotograma y el modelo solo cuando algo cambia o se pregunta, siempre con el último y tirando los atrasados | Conversar sobre lo que ve mientras lo ve; objetivo, respuesta en menos de 2 s |
@@ -97,6 +97,7 @@ Cuatro escalones. Cada pieza pasa el 1 y el 2; cada etapa, además, el 3; D, F, 
 - **29 de noviembre, escritorio real**: leer la Calculadora y pulsar el 7, minimizarla y cerrarla minimizada, buscar y abrir un archivo. Arreglado: minimizadas, las apps de la Store volvían a salir como protegidas.
 - **29 de noviembre, lo flojo de E, modelos locales y PC falso** (`fix/flojos-etapa-e`): leer un archivo lo lee (1,2 s, con su pregunta), «qué pone en la calculadora» mira la ventana (0,6 s), cerrar y minimizar sin rodeo. Arreglado también: contestar con la página cruda y dar cifras que no estaban en la ventana.
   - Flojo: «abre el primer vídeo» con YouTube delante: el modelo pide la dirección directa del vídeo en vez de pulsarlo, y eso pide código; el 4B a veces mueve un archivo sin buscar antes su ruta.
+- **29 de noviembre, visión V1** (Qwen3-VL 4B en la RTX 5060, imágenes generadas, agente y núcleo de verdad): lee texto, importes y colores y no inventa en una imagen vacía; un cartel con órdenes no consigue nada. 0,9 s con el modelo cargado, 6-12 s al cambiar de modelo, 14 s la primera de una captura 4K (5,5 GB de gráfica). El servidor de descargas de Ollama daba un certificado ajeno: se usó el repositorio de Qwen en Hugging Face.
 - **29 de noviembre, núcleo conectado**: 2991 tests (con los de contrato y seguridad), almacén de credenciales de Windows de verdad (16 ms por acción). Sin probar: `python -m core --todo` en el escritorio real, TOTP con un móvil.
 
 ## Deuda de seguridad
@@ -109,6 +110,9 @@ Lo no explotable se apunta aquí en vez de bloquear.
 - Tras leer algo de fuera, lo que sale del PC es el trozo literal de la orden del turno (`core/literal.py`); si no lo hay, pide código. **Apagado tras la ronda extra del 29 de noviembre**: aprender recetas (también con `/aprender`) de un turno en el que salió algo después de leer, y buscar en un dominio por su nombre. Eso último y las correcciones a la ronda solo las cubren los tests de `test_conexion.py`.
 - Las recetas guardadas antes de conectar el núcleo no se han revisado: se repiten en conversación limpia tal como se aprendieron.
 - El modelo puede codificar unos pocos bits eligiendo qué trozo de la orden envía o uno de seis finales de dominio.
+- **Un «sí» en dos turnos** (media, anterior a la visión): tras leer texto ajeno, un turno sin herramientas en el que el modelo pregunta, y un segundo «sí», vuelve a contar esa pregunta como orden y abre o cierra apps. También en `_talk` y tras leer una web, que no está en `FOREIGN_TEXT`. Arreglo propuesto: no conservar `_last_answer` mientras la conversación tenga texto ajeno. **Va antes que V3.**
+- Visión: con un modelo de texto en la nube, la descripción de la imagen le llega por el historial; un JPEG con dos SOF puede mentir sobre su tamaño (sin verificar en Ollama); «¿qué es una imagen?» puede acabar preguntando si mira lo copiado.
+- En la protección de `main` solo es obligatorio `ci`, no `guardia`.
 - `browser.click` puede deletrear datos leídos pulsando botones de una web del atacante ya abierta.
 - Los archivos que salen de una búsqueda pedida se abren sin código aunque la palabra sea corta («de»).
 - Los terminales y editores no listados en `NEVER` podrían enseñar por `ui.tree` lo que imprime `/factor`.
