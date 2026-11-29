@@ -22,7 +22,23 @@ Rescatar de las ramas locales `fix/sin-preguntas` (a medias) y `fix/prueba-escri
 
 ### Por dónde vamos
 
-(se rellena al acabar el hito)
+**29 de noviembre, hito 0 a medias** (parado porque Nelson necesitaba el PC). Rama `feat/hito-0`; guiones en `.herramientas/hito0` (sin versionar).
+
+Medido en el PC de verdad (RTX 5060, 8 GB):
+
+| Qué | Resultado |
+|---|---|
+| Elegir **un** control de la lista de accesibilidad (38 casos, 3 apps) | 92 % en 0,1 s, Qwen3-VL 4B y GUI-Owl 1.5 4B |
+| Señalar con la vista un botón descrito como se ve (17, calculadora) | GUI-Owl 1.5 **8B** 17 (2,6 s, 7,5 GB de gráfica); Qwen3-VL 4B 14 (1,0 s); GUI-Owl 4B 13 (0,9 s). Muestra pequeña y de una sola app |
+| Dar una **secuencia** de controles por número | 0 de 6: se lían con los números |
+| Dar la secuencia por nombre | «5 más 5» bien con 3 de 4 modelos; 12x7 y 144/12 mal en todos los probados. **Sin concluir**: a los tres modelos les faltan las mismas cifras, así que puede ser un fallo del guion (nombres que no encajan se saltan). Qwen3-VL devolvió vacío |
+| Papers, Please | Se abre; 0 controles accesibles: solo vale la vista. Mirar a 2560x1440 tarda 10-14 s. Se capturó aún con el logo: el menú está **sin probar** |
+
+Bases: **Windows-MCP** (MIT) no se mete entero: manda telemetría a PostHog de serie, trae terminal y registro, y es solo para Windows; sirve para mirar cómo captura (dxcam) y pulsa. Sin mirar todavía: UFO, Agent-S, openWakeWord, dxcam, entrada en Linux.
+
+Falta para cerrar el hito 0: arreglar el guion de secuencias y repetir; paso a paso en vez de secuencia; menú de Papers, Please a 1280 px y esperando a que la imagen esté quieta; GUI-Owl 8B en más apps; elegir modelo según gráfica; Linux en WSL; escribir la decisión.
+
+**Ojo al probar**: el Bloc de notas reabre las notas del dueño, y Configuración puede ser la suya. Solo apps que no guarden nada suyo. Pendiente de cerrar además: `fix/sin-preguntas` y `fix/prueba-escritorio` (locales, sin subir) y la firma del registro de auditoría, que acepta un carácter de relleno cambiado.
 
 ## Cómo se ordena
 
