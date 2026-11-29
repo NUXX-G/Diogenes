@@ -202,6 +202,7 @@ SITE_SEARCH_TOOL, WEB_OPEN_TOOL, MEDIA_SESSIONS_TOOL = "web.site_search", "web.o
 OPEN_APPS_TOOL = "apps.abiertas"
 FILE_SEARCH_TOOL, FILE_OPEN_TOOL, FILE_READ_TOOL, UI_TREE_TOOL = "files.search", "files.open", "files.read", "ui.tree"
 OPENING_TOOLS = ("apps.open", "apps.launch")
+FOREIGN_TEXT = (FILE_READ_TOOL, "clipboard.read", UI_TREE_TOOL, "ui.click", "ui.type")
 WINDOW_VERBS = {"minimiz": "minimizar", "maximiz": "maximizar", "restaur": "restaurar", "enfoc": "enfocar"}
 _LINK = re.compile(r'^\s*\[e\d+\] link "([^"]{8,})"', re.MULTILINE)
 CLOSING_TOOLS = frozenset({"apps.close", "apps.force_close"})
@@ -996,7 +997,8 @@ class Agent:
         except BaseException:
             del self._history[turn_start:]  # un turno a medias dejaría el historial incoherente
             raise
-        self._last_answer = result.answer
+        # «sí» a una pregunta que puede traer texto de un archivo o una ventana no da permiso a ese texto
+        self._last_answer = "" if any(s.tool in FOREIGN_TEXT for s in result.steps) else result.answer
         return result
 
     async def _shortcut(self, request: str, to_mcp: dict[str, str], started: float) -> AgentResult | None:
