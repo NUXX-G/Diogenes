@@ -10,7 +10,7 @@ Diogenes controla por voz y por texto cada dispositivo (PC, móvil, servidor y V
 
 | Hito | Se da por bueno si (lo prueba Nelson) | Estado |
 |---|---|---|
-| 0. Elegir con pruebas | Bases y modelos comparados en el PC de verdad, con resultados | En curso |
+| 0. Elegir con pruebas | Bases y modelos comparados en el PC de verdad, con resultados | Hecho, falta que Nelson lo dé por bueno |
 | 1. Maneja cualquier app | «Suma 5 y 5 en la calculadora», «escribe esto en el Bloc de notas y guárdalo», «cambia el fondo de pantalla» | |
 | 2. Tu navegador y tu cuenta | «Pon el último capítulo de House en Netflix», «el último vídeo de Ibai» | |
 | 3. Le hablas y ya | «Diogenes…» sin tocar nada, y empieza en menos de 2 s | |
@@ -22,23 +22,25 @@ Rescatar de las ramas locales `fix/sin-preguntas` (a medias) y `fix/prueba-escri
 
 ### Por dónde vamos
 
-**29 de noviembre, hito 0 a medias** (parado porque Nelson necesitaba el PC). Rama `feat/hito-0`; guiones en `.herramientas/hito0` (sin versionar).
-
-Medido en el PC de verdad (RTX 5060, 8 GB):
+**Noche del 29 al 30 de noviembre, hito 0, en el PC de verdad** (rama `feat/hito-0`, local; guiones en `.herramientas/hito0`, sin versionar). RTX 5060 de 8 GB. Brave, intacto.
 
 | Qué | Resultado |
 |---|---|
-| Elegir **un** control de la lista de accesibilidad (38 casos, 3 apps) | 92 % en 0,1 s, Qwen3-VL 4B y GUI-Owl 1.5 4B |
-| Señalar con la vista un botón descrito como se ve (17, calculadora) | GUI-Owl 1.5 **8B** 17 (2,6 s, 7,5 GB de gráfica); Qwen3-VL 4B 14 (1,0 s); GUI-Owl 4B 13 (0,9 s). Muestra pequeña y de una sola app |
-| Dar una **secuencia** de controles por número | 0 de 6: se lían con los números |
-| Dar la secuencia por nombre | «5 más 5» bien con 3 de 4 modelos; 12x7 y 144/12 mal en todos los probados. **Sin concluir**: a los tres modelos les faltan las mismas cifras, así que puede ser un fallo del guion (nombres que no encajan se saltan). Qwen3-VL devolvió vacío |
-| Papers, Please | Se abre; 0 controles accesibles: solo vale la vista. Mirar a 2560x1440 tarda 10-14 s. Se capturó aún con el logo: el menú está **sin probar** |
+| Manejar apps, 24 tareas (12 cuentas en la Calculadora, 12 en Mapa de caracteres, Paint y modos), misma versión del código para los dos | Qwen3-VL **4B: 16** (3 «hecho» falsos); GUI-Owl **8B: 11** (5 falsos; no cabe entero en la gráfica) |
+| Lo mismo con la última versión, solo 4B | 15 de 24; «hecho» falsos: 2 en cuentas y 0 en apps. Un 5-12 s por tarea simple, 30-45 s si se lía |
+| Un modelo de solo texto (qwen3 4B y 8B) | No sirve: hay que mirar la pantalla |
+| Papers, Please, solo con la vista, 4B | Entrar en opciones (12 s) y volver al menú (7 s), bien. «Bajar la música», mal. Después pulsó la X y cerró el juego: las dos últimas no cuentan. **2 de 4** |
+| Señalar un botón (17, calculadora) | 8B 17; 4B 14 |
+| Oír «Diógenes», voz sintética, 10 llamadas y 10 trampas, en limpio, con ruido y bajo y rápido | Whisper `base`: 10/10 y 0 falsas en las tres, 0,56 s. `small`: igual, 1,6 s. `tiny`: 1 falsa con ruido. **Sin voces ni micrófono reales** |
+| Linux (WSL) | `tests/unidad` pasan. El cuerpo de Linux **no está hecho**: WSL no trae accesibilidad y hace falta sudo |
 
-Bases: **Windows-MCP** (MIT) no se mete entero: manda telemetría a PostHog de serie, trae terminal y registro, y es solo para Windows; sirve para mirar cómo captura (dxcam) y pulsa. Sin mirar todavía: UFO, Agent-S, openWakeWord, dxcam, entrada en Linux.
+**Decisión del hito 0**: un solo modelo local, Qwen3-VL 4B, para pensar y mirar; teclado primero; lista de controles cuando la hay y vista cuando no; cuerpo propio (Windows-MCP y UFO, descartados por telemetría). Whisper `base` para la llamada y `small` para la orden. El 4B se queda en dos de cada tres tareas sencillas y retocar más da vueltas: **para llegar a 9 de 10 hace falta un cerebro mejor** (Claude u otro por su CLI, hoy apagado) o una gráfica mayor. Sin medir: Claude no se ha encendido.
 
-Falta para cerrar el hito 0: arreglar el guion de secuencias y repetir; paso a paso en vez de secuencia; menú de Papers, Please a 1280 px y esperando a que la imagen esté quieta; GUI-Owl 8B en más apps; elegir modelo según gráfica; Linux en WSL; escribir la decisión.
+**Hito 1: no se da por bueno.** Hecho: el piloto (`core/pilot.py`, `core/pilot_brain.py`, `hands/pilot_windows.py`), con 88 tests y probado en escritorio. Falta: engancharlo a la consola y la voz (hoy solo lo mueven los guiones), desplegables clásicos (0 de 2 fuentes), no seguir tocando al acabar, teclado del dueño como freno (solo mira el ratón), medir el tráfico de red real.
 
-**Hecho después, sin tocar el escritorio**: `core/pilot.py` (mirar, decidir un paso, comprobar, repetir), `core/pilot_brain.py` (respuestas con esquema: el modelo solo puede nombrar controles que existen; `choose` elige modelo por gráfica y memoria), `hands/pilot_windows.py` (**sin ejecutar nunca**), `core/privacy.py` (telemetría apagada en onnxruntime, Hugging Face, Chrome y demás). Agent-S: se aprovecha la idea de reflexionar tras cada paso. UFO: descartado, trae telemetría. openWakeWord: código Apache, pero sus modelos son no comerciales y no hay «Diogenes»; habrá que entrenar uno propio.
+**Incidentes**: dos tandas corrieron a la vez (números descartados; ahora hay cerrojo); el piloto pulsó `ctrl+c` y `ctrl+v`, y el portapapeles del dueño pudo cambiar (teclas quitadas); la Calculadora quedó en otro modo e historial (modo restaurado; el historial, no).
+
+Pendiente aparte: `fix/sin-preguntas` y `fix/prueba-escritorio` (locales), y la firma del registro de auditoría, que acepta un carácter de relleno cambiado.
 
 #### Reglas de la noche (cuando Nelson dé permiso)
 
