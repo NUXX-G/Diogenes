@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Protocol
 
 from hands.apps.models import normalize
@@ -100,6 +100,7 @@ class Control:
     value: str = ""
     secret: bool = False
     state: str = ""  # marcado, sin marcar, seleccionado, desplegado, con el foco…
+    box: tuple[float, float, float, float] | None = None  # izquierda, arriba, derecha, abajo; 0..1 de la ventana
 
 
 @dataclass(frozen=True)
@@ -164,6 +165,12 @@ class Brain(Protocol):
 
 
 Ask = Callable[[str], Awaitable[bool]]
+
+
+def _under(view: View, point: tuple[float, float]) -> Control | None:
+    x, y = point
+    hit = [(c, c.box) for c in view.controls if c.box and c.box[0] <= x <= c.box[2] and c.box[1] <= y <= c.box[3]]
+    return min(hit, key=lambda h: (h[1][2] - h[1][0]) * (h[1][3] - h[1][1]))[0] if hit else None
 
 
 def _says(text: str, words: tuple[str, ...]) -> str | None:
@@ -257,7 +264,7 @@ class Pilot:
                 return end(False, f"Se me acaba el tiempo. {_summary(past)}")
             await self._sleep(0)  # punto de corte para el pánico en cada vuelta
             self._hold()
-            view = await self._body.look(image=still >= STUCK)
+            view = await self._body.look(image=still >= STUCK or getattr(self._brain, "wants_image", False))
             if not view.controls and view.image is None:  # un juego, un vídeo: no hay lista, solo la vista
                 view = await self._body.look(image=True)
             first = view.mark if first is None else first
@@ -344,6 +351,11 @@ class Pilot:
     @staticmethod
     def _fit(view: View, move: Move) -> Move:
         """Lo que dice el modelo, llevado a algo que existe: el control exacto o el único que lo contiene."""
+        if (
+            move.point is not None and not move.id
+        ):  # señalado con la vista: valen las reglas del control que haya debajo
+            under = _under(view, move.point)
+            return replace(move, id=under.id, target=under.name) if under is not None else move
         target = move.target
         if move.kind == "tecla" and move.text and any(normalize(c.name) == normalize(move.text) for c in view.controls):
             move, target = Move("pulsa", move.text, "", move.why), move.text  # «tecla: Cinco» es pulsar el Cinco
@@ -370,12 +382,14 @@ class Pilot:
             return None  # se teclea en lo que tenga el foco, como haría una persona
         if move.kind == "elige" and not move.id:
             return f"No hay ningún desplegable «{move.target[:40]}»."
+        if move.point is not None:
+            return None
         if move.kind in ("pulsa", "escribe") and not move.id and view.controls and view.image is None:
             return f"No hay ningún control que se llame «{move.target[:40]}» en esta ventana."
         return None
 
     async def _act(self, view: View, move: Move) -> str:
-        if move.kind in ("pulsa", "escribe") and not move.id and move.target:
+        if move.kind in ("pulsa", "escribe") and not move.id and move.target and move.point is None:
             point = await self._brain.point(view, move.target)
             if point is None or not (0 <= point[0] <= 1 and 0 <= point[1] <= 1):
                 return f"No veo «{move.target[:40]}»."

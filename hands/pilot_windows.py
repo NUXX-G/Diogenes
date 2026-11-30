@@ -76,7 +76,9 @@ class _Input(ctypes.Structure):
 
 
 class WindowsBody:
-    def __init__(self, launch: Callable[[str], Awaitable[str]], untouchable: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self, launch: Callable[[str], Awaitable[str]], untouchable: tuple[str, ...] = (), *, screen: str = ""
+    ) -> None:
         if sys.platform != "win32":
             raise RuntimeError("Solo en Windows")
         self._c = ctypes
@@ -84,6 +86,7 @@ class WindowsBody:
         self._u.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
         self._windows, self._launch = WinBackend(), launch
         self._untouchable = frozenset(a.casefold() for a in untouchable)
+        self._screen = screen  # en las otras pantallas ni se mira ni se toca; vacío, vale cualquiera
         self._uia: UiaBackend | None = None
         self._elements: dict[int, Any] = {}
         self._win: Win | None = None
@@ -100,6 +103,23 @@ class WindowsBody:
         return await asyncio.get_running_loop().run_in_executor(self._thread, fn, *args)
 
     # --- mirar -----------------------------------------------------------------------------------------------------------
+
+    def _device(self, monitor: Any) -> str:
+        info = self._c.create_string_buffer(104)
+        struct.pack_into("<I", info, 0, 104)
+        self._u.GetMonitorInfoW.argtypes = [self._c.c_void_p, self._c.c_void_p]
+        return info.raw[40:].decode("utf-16-le").split(chr(0))[0] if self._u.GetMonitorInfoW(monitor, info) else ""
+
+    def _mine(self, hwnd: int) -> bool:
+        """¿Está esa ventana entera en la pantalla que se le ha dejado?"""
+        if not self._screen:
+            return True
+        from ctypes import wintypes as w
+
+        self._u.MonitorFromPoint.restype = self._c.c_void_p
+        x, y, width, height = self._rect(hwnd)
+        corners = [(x + dx, y + dy) for dx in (12, width - 12) for dy in (12, height - 12)]
+        return all(self._device(self._u.MonitorFromPoint(w.POINT(*p), 0)) == self._screen for p in corners)
 
     def _front(self) -> Win | None:
         hwnd = self._u.GetForegroundWindow()
@@ -122,6 +142,7 @@ class WindowsBody:
 
     def _look(self, image: bool) -> View:
         win = self._front()
+        win = win if win is None or self._mine(win.hwnd) else None
         self._win, self._elements = win, {}
         if win is None:
             return View("Escritorio", mark="escritorio")
@@ -143,10 +164,23 @@ class WindowsBody:
             return (), ()
         useful = [e for e in found if e.role != "text" and not (e.role == "button" and _frame(e.name))][:MAX_CONTROLS]
         self._elements = dict(enumerate(useful, 1))
+        rect = self._rect(win.hwnd)
         controls = tuple(
-            Control(i, e.name, e.role, e.value, e.password, self._state(e)) for i, e in self._elements.items()
+            Control(i, e.name, e.role, e.value, e.password, self._state(e), self._box(e, rect))
+            for i, e in self._elements.items()
         )
         return controls, tuple(e.name for e in found if e.role == "text")[:25]
+
+    @staticmethod
+    def _box(element: Any, rect: tuple[int, int, int, int]) -> tuple[float, float, float, float] | None:
+        x, y, width, height = rect
+        try:
+            r = element.handle.BoundingRectangle
+            if width <= 0 or height <= 0 or r.right <= r.left or r.bottom <= r.top:
+                return None
+            return (r.left - x) / width, (r.top - y) / height, (r.right - x) / width, (r.bottom - y) / height
+        except Exception:  # noqa: BLE001  (un control que se va mientras se lee no tiene sitio)
+            return None
 
     @staticmethod
     def _state(element: Any) -> str:
@@ -216,7 +250,7 @@ class WindowsBody:
 
     def _same(self) -> bool:
         """La ventana que se miró sigue delante (o se puede poner): si no, no se pulsa a ciegas en otra."""
-        if self._win is None:
+        if self._win is None or not self._mine(self._win.hwnd):
             return False
         if self._u.GetForegroundWindow() != self._win.hwnd:
             self._u.keybd_event(0x12, 0, 0, 0)
@@ -235,6 +269,8 @@ class WindowsBody:
             return f"No se deja pulsar ({type(exc).__name__})."
 
     def _really_click(self, move: Move) -> str:
+        if self._win is None or not self._mine(self._win.hwnd):
+            return "La ventana ya no está en mi pantalla."
         if move.id:
             element = self._elements.get(move.id)
             if element is None or self._uia is None:
@@ -264,6 +300,8 @@ class WindowsBody:
         """Abre el desplegable, busca la opción por su texto (la lista puede ser larga) y la elige."""
         import uiautomation as uia
 
+        if self._win is None or not self._mine(self._win.hwnd):
+            return "La ventana ya no está en mi pantalla."
         element = self._elements.get(move.id)
         if element is None or not move.text.strip():
             return "Ese desplegable ya no está."
@@ -316,6 +354,8 @@ class WindowsBody:
     def _type(self, move: Move) -> str:
         if not move.text or not all(c.isprintable() or c == "\n" for c in move.text):
             return "Ese texto no lo escribo."
+        if self._win is None or not self._mine(self._win.hwnd):
+            return "La ventana ya no está en mi pantalla."
         element = self._elements.get(move.id)
         if element is not None and element.password:
             return "Es un campo de contraseña."

@@ -469,3 +469,31 @@ async def test_sin_haber_hecho_nada_solo_vale_un_estado() -> None:
         pc, llm = Quieta(), Guion(Move("hecho"))
         pc.cuenta, llm.prueba = estado, prueba
         assert (await hace(pc, llm)).done is vale
+
+
+def test_el_formato_nativo_solo_da_pasos_que_existen() -> None:
+    from core.pilot_native import moves
+
+    def call(name: str, **args: Any) -> list[tuple[str, str]]:
+        got = moves({"content": "", "tool_calls": [{"function": {"name": name, "arguments": args}}]})
+        return [(m.kind, m.text) for m in got]
+
+    assert call("click", x=500, y=250) == [("pulsa", "")] and call("click", x=5000, y=1) == [("mira", "")]
+    assert call("click", x="nan", y=1) == [("mira", "")] and call("click") == [("mira", "")]
+    assert call("type", text="5+5\n") == [("escribe", "5+5"), ("tecla", "enter")]
+    assert call("keypress", key="Return") == [("tecla", "enter")] and call("keypress", key="win+r") == [("mira", "")]
+    assert call("bash", text="dir") == [("mira", "")] and call("scroll", delta_y=-3) == [("baja", "")]
+    assert [m.kind for m in moves({"content": "Hecho."})] == ["hecho"] and [m.kind for m in moves({})] == ["mira"]
+    assert [m.kind for m in moves({"content": "[INFEASIBLE] no hay"})] == ["imposible"]
+
+
+async def test_lo_que_se_senala_pasa_por_las_reglas_del_control_que_hay_debajo() -> None:
+    pc = Calculadora()
+    pc.extra = (
+        Control(90, "Todo", "pane", "", False, "", (0, 0, 1, 1)),
+        Control(91, "Enviar", "button", "", False, "", (0.4, 0.4, 0.6, 0.6)),
+    )
+    out = await hace(pc, Guion(Move("pulsa", "el menú", point=(0.5, 0.5)), Move("hecho")))
+    assert not out.done and pc.pulsado == []
+    await hace(pc, Guion(Move("pulsa", "el menú", point=(0.1, 0.1)), Move("hecho")))
+    assert pc.pulsado == ["Todo"]
