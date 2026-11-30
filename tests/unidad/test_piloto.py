@@ -412,3 +412,29 @@ def test_el_estado_de_un_control_es_prueba_y_en_un_juego_vale_la_vista() -> None
     assert backed("Vista avanzada (marcado)", view) or backed("Vista avanzada  marcado", view)
     assert not backed("Vista avanzada sin marcar", view) and backed("cualquier cosa", View("Juego", image=b"x"))
     assert "(marcado)" in prompt("x", view, [], "")
+
+
+@pytest.mark.parametrize(
+    ("prueba", "vale"),
+    [
+        ("- Texto [button] (marcado)", True),
+        ("La expresión es 5 + 5= · La pantalla muestra 10", True),
+        ("La pantalla muestra 10", True),
+        ("La pantalla muestra 12", False),
+        ("- Lápiz [button] (marcado)", False),
+        ("El menú Archivo está abierto", False),
+        ("10 guardado correctamente", False),
+        ("muestra", True),
+    ],
+)
+def test_que_vale_como_prueba(prueba: str, vale: bool) -> None:
+    from core.pilot import backed
+
+    texts = ("La expresión es 5 + 5=", "La pantalla muestra 10", "10")
+    view = View(
+        "Calculadora",
+        "c.exe",
+        (Control(1, "Texto", "button", "", False, "marcado"), Control(2, "Archivo", "menuitem")),
+        texts,
+    )
+    assert backed(prueba, view) is vale

@@ -58,6 +58,22 @@ NEVER = (
     "suscribirse",
     "donar",
 )
+ROLES = (
+    "button",
+    "textbox",
+    "link",
+    "menuitem",
+    "tab",
+    "option",
+    "checkbox",
+    "radio",
+    "combobox",
+    "treeitem",
+    "slider",
+    "text",
+    "control",
+    "textos",
+)
 KEYS_ASK = frozenset({"alt+f4", "delete", "shift+delete", "ctrl+w", "ctrl+shift+w", "ctrl+enter"})
 KEYS_NEVER = frozenset({"win+r", "win+x", "ctrl+alt+delete", "win+l"})
 
@@ -145,8 +161,16 @@ def backed(proof: str, view: View) -> bool:
     if not view.controls and not view.texts:
         return True
     wanted = normalize(proof)
-    seen = [*view.texts, *(f"{c.name} {c.value} {c.state}" for c in view.controls), view.title]
-    return len(wanted) > 0 and any(f" {wanted} " in f" {normalize(s)} " for s in seen)
+    parts = [*view.texts, view.title]
+    parts += [f"{c.name} {t}" for c in view.controls for t in (c.value, c.state) if t] + [c.name for c in view.controls]
+    seen = [n for p in parts if (n := normalize(p))]
+    if any(f" {wanted} " in f" {s} " for s in seen) and wanted:
+        return True
+    # cita varias cosas juntas o con su adorno («- Texto [button] (marcado)»): todas sus palabras tienen que estar en la pantalla, y
+    # tiene que haber copiado entero al menos un elemento
+    known = set(" ".join([*seen, *ROLES]).split())
+    whole = any(len(s) > 1 and f" {s} " in f" {wanted} " for s in seen)
+    return whole and bool(wanted) and set(wanted.split()) <= known
 
 
 class Rules:
