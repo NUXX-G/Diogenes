@@ -10,7 +10,7 @@ Diogenes controla por voz y por texto cada dispositivo (PC, móvil, servidor y V
 
 | Hito | Se da por bueno si (lo prueba Nelson) | Estado |
 |---|---|---|
-| 0. Elegir con pruebas | Bases y modelos comparados en el PC de verdad, con resultados | Hecho, falta que Nelson lo dé por bueno |
+| 0. Elegir con pruebas | Bases y modelos comparados en el PC de verdad, con resultados | En curso: segunda ronda de modelos a medias |
 | 1. Maneja cualquier app | «Suma 5 y 5 en la calculadora», «escribe esto en el Bloc de notas y guárdalo», «cambia el fondo de pantalla» | |
 | 2. Tu navegador y tu cuenta | «Pon el último capítulo de House en Netflix», «el último vídeo de Ibai» | |
 | 3. Le hablas y ya | «Diogenes…» sin tocar nada, y empieza en menos de 2 s | |
@@ -41,6 +41,18 @@ Rescatar de las ramas locales `fix/sin-preguntas` (a medias) y `fix/prueba-escri
 **Incidentes**: dos tandas corrieron a la vez (números descartados; ahora hay cerrojo); el piloto pulsó `ctrl+c` y `ctrl+v`, y el portapapeles del dueño pudo cambiar (teclas quitadas); la Calculadora quedó en otro modo e historial (modo restaurado; el historial, no).
 
 Pendiente aparte: `fix/sin-preguntas` y `fix/prueba-escritorio` (locales), y la firma del registro de auditoría, que acepta un carácter de relleno cambiado.
+
+**30 de noviembre, segunda ronda del hito 0, A MEDIAS.** Investigado lo publicado hasta hoy; candidatos: NorthCUA-Nano 9B y Holo3.1 4B (Apache-2.0). Examen nuevo de 30 tareas con app propia que apunta su estado (`.herramientas/hito0/r2`). El sistema paró la tanda por falta de memoria (`llama-server` llegó a 8,9 GB de RAM, aparte de la gráfica). **No relanzar sin que Nelson lo pida.**
+
+| Tanda (misma versión) | Estado | Bien | Conseguidas | «Hecho» falso | Mediana |
+|---|---|---|---|---|---|
+| NorthCUA-Nano 9B, nativo (cabe entero: 5,5 GB) | completa, 30 | 19 | 23 | 5 | 12,9 s |
+| Qwen3-VL 4B, lista | cortada | ver el fichero | | | |
+| Holo 4B (nativo y lista), NorthCUA lista, Qwen nativo | sin hacer | | | | |
+
+La decisión anterior (Qwen3-VL 4B) sigue en pie mientras no se complete. Antes de repetir: descargar el modelo entre tandas y vigilar la RAM libre, que corte sola por debajo de un mínimo, y que al parar mueran también los hijos (sobrevivieron y hubo que pararlos a mano).
+
+Fallos vistos: en NorthCUA, escribe en la calculadora sin limpiar lo anterior y da por bueno un resultado que no es el pedido (`_done` no compara con lo pedido); en los dos, la comprobación niega cosas conseguidas.
 
 #### Reglas de la noche (cuando Nelson dé permiso)
 
