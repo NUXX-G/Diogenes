@@ -1,6 +1,6 @@
 # CLAUDE.md — Diogenes
 
-Reglas del repo. El estado y el orden de trabajo están en `docs/plan.md`.
+Reglas del repo. El estado y el orden de trabajo están en `docs/plan.md`. Para retomar el hito 0 en otro PC, `docs/continuar.md`.
 
 ## Qué es Diogenes
 

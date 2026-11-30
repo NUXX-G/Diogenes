@@ -22,7 +22,7 @@ Rescatar de las ramas locales `fix/sin-preguntas` (a medias) y `fix/prueba-escri
 
 ### Por dónde vamos
 
-**Noche del 29 al 30 de noviembre, hito 0, en el PC de verdad** (rama `feat/hito-0`, local; guiones en `.herramientas/hito0`, sin versionar). RTX 5060 de 8 GB. Brave, intacto.
+**Noche del 29 al 30 de noviembre, hito 0, en el PC de verdad** (rama `feat/hito-0`; guiones en `experimentos/hito0`). RTX 5060 de 8 GB. Brave, intacto.
 
 | Qué | Resultado |
 |---|---|
@@ -42,12 +42,14 @@ Rescatar de las ramas locales `fix/sin-preguntas` (a medias) y `fix/prueba-escri
 
 Pendiente aparte: `fix/sin-preguntas` y `fix/prueba-escritorio` (locales), y la firma del registro de auditoría, que acepta un carácter de relleno cambiado.
 
-**30 de noviembre, segunda ronda del hito 0, A MEDIAS.** Investigado lo publicado hasta hoy; candidatos: NorthCUA-Nano 9B y Holo3.1 4B (Apache-2.0). Examen nuevo de 30 tareas con app propia que apunta su estado (`.herramientas/hito0/r2`). El sistema paró la tanda por falta de memoria (`llama-server` llegó a 8,9 GB de RAM, aparte de la gráfica). **No relanzar sin que Nelson lo pida.**
+**Para seguir, también desde otro ordenador: `docs/continuar.md`.**
+
+**30 de noviembre, segunda ronda del hito 0, A MEDIAS.** Investigado lo publicado hasta hoy; candidatos: NorthCUA-Nano 9B y Holo3.1 4B (Apache-2.0). Examen nuevo de 30 tareas con app propia que apunta su estado (`experimentos/hito0/r2`). El sistema paró la tanda por falta de memoria (`llama-server` llegó a 8,9 GB de RAM, aparte de la gráfica). Se relanza solo si lo pide quien esté en el PC.
 
 | Tanda (misma versión) | Estado | Bien | Conseguidas | «Hecho» falso | Mediana |
 |---|---|---|---|---|---|
 | NorthCUA-Nano 9B, nativo (cabe entero: 5,5 GB) | completa, 30 | 19 | 23 | 5 | 12,9 s |
-| Qwen3-VL 4B, lista | cortada | ver el fichero | | | |
+| Qwen3-VL 4B, lista | cortada, 26 | 17 | 21 | 1 | 12,1 s |
 | Holo 4B (nativo y lista), NorthCUA lista, Qwen nativo | sin hacer | | | | |
 
 La decisión anterior (Qwen3-VL 4B) sigue en pie mientras no se complete. Antes de repetir: descargar el modelo entre tandas y vigilar la RAM libre, que corte sola por debajo de un mínimo, y que al parar mueran también los hijos (sobrevivieron y hubo que pararlos a mano).
