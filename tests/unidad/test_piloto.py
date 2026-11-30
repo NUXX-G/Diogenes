@@ -46,6 +46,10 @@ class Calculadora:
         self.pulsado.append(f"escribe {move.text}")
         return "Escrito."
 
+    async def pick(self, view: View, move: Move) -> str:
+        self.pulsado.append(f"elige {move.text}")
+        return "Elegido."
+
     async def key(self, combo: str) -> str:
         self.pulsado.append(combo)
         return "Pulsada."
@@ -438,3 +442,30 @@ def test_que_vale_como_prueba(prueba: str, vale: bool) -> None:
         texts,
     )
     assert backed(prueba, view) is vale
+
+
+async def test_un_desplegable_se_elige_y_lo_peligroso_de_dentro_tambien_pregunta() -> None:
+    pc = Calculadora()
+    pc.extra = (Control(90, "Fuente", "combobox"),)
+    await hace(pc, Guion(Move("elige", "Fuente", "Arial"), Move("elige", "Otro", "x"), Move("hecho")))
+    assert pc.pulsado == ["elige Arial"]
+    pc.pulsado.clear()
+    await hace(pc, Guion(Move("elige", "Fuente", "Eliminar todo"), Move("hecho")))
+    assert pc.pulsado == []
+
+
+async def test_sin_haber_hecho_nada_solo_vale_un_estado() -> None:
+    class Quieta(Calculadora):
+        async def look(self, *, image: bool) -> View:
+            return View(
+                "Paint", "p.exe", (Control(1, "Archivo", "menuitem", "", False, self.cuenta),), (), b"x", "igual"
+            )
+
+    for estado, prueba, vale in (
+        ("", "Archivo", False),
+        ("desplegado", "Archivo desplegado", True),
+        ("", "Archivo desplegado", False),
+    ):
+        pc, llm = Quieta(), Guion(Move("hecho"))
+        pc.cuenta, llm.prueba = estado, prueba
+        assert (await hace(pc, llm)).done is vale

@@ -257,6 +257,44 @@ class WindowsBody:
         time.sleep(0.5)
         return f"He pulsado donde está «{move.target[:40]}»."
 
+    async def pick(self, view: View, move: Move) -> str:
+        return str(await self._run(self._pick, move))
+
+    def _pick(self, move: Move) -> str:
+        """Abre el desplegable, busca la opción por su texto (la lista puede ser larga) y la elige."""
+        import uiautomation as uia
+
+        element = self._elements.get(move.id)
+        if element is None or not move.text.strip():
+            return "Ese desplegable ya no está."
+        box, wanted = element.handle, normalize(move.text)
+        try:
+            fold = box.GetPattern(uia.PatternId.ExpandCollapsePattern)
+            if fold is not None and int(fold.ExpandCollapseState) != 1:
+                fold.Expand()
+                time.sleep(0.4)
+            items = [c for c, _ in uia.WalkControl(box, maxDepth=5) if c.ControlTypeName == "ListItemControl"]
+            found = [c for c in items if normalize(c.Name) == wanted] or [
+                c for c in items if normalize(c.Name).startswith(wanted)
+            ]
+            if not found:
+                if fold is not None:
+                    fold.Collapse()
+                return (
+                    f"En «{element.name[:40]}» no hay «{move.text[:40]}». Hay: {', '.join(c.Name for c in items[:12])}"
+                )
+            found[0].GetPattern(uia.PatternId.ScrollItemPattern) and found[0].GetPattern(
+                uia.PatternId.ScrollItemPattern
+            ).ScrollIntoView()
+            found[0].GetPattern(uia.PatternId.SelectionItemPattern).Select()
+            time.sleep(0.2)
+            if fold is not None and int(fold.ExpandCollapseState) == 1:
+                fold.Collapse()
+            time.sleep(0.2)
+            return f"He elegido «{found[0].Name[:40]}»."
+        except Exception as exc:  # noqa: BLE001
+            return f"No se deja elegir ({type(exc).__name__})."
+
     def _press(self, element: Any) -> None:
         import uiautomation as uia
 

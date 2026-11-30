@@ -14,7 +14,20 @@ from typing import Protocol
 
 from hands.apps.models import normalize
 
-KINDS = ("pulsa", "escribe", "tecla", "baja", "sube", "espera", "abre", "mira", "hecho", "imposible", "pregunta")
+KINDS = (
+    "pulsa",
+    "elige",
+    "escribe",
+    "tecla",
+    "baja",
+    "sube",
+    "espera",
+    "abre",
+    "mira",
+    "hecho",
+    "imposible",
+    "pregunta",
+)
 MAX_STEPS, MAX_SECONDS = 40, 600.0
 MAX_BATCH = 8
 STUCK, GIVE_UP = 2, 6  # sin cambios seguidos: se avisa y se cambia de método; después se deja
@@ -58,6 +71,7 @@ NEVER = (
     "suscribirse",
     "donar",
 )
+STATES = ("marcado", "seleccionado", "desplegado")
 ROLES = (
     "button",
     "textbox",
@@ -134,6 +148,7 @@ class Body(Protocol):
     async def look(self, *, image: bool) -> View: ...
     async def click(self, view: View, move: Move) -> str: ...
     async def type(self, view: View, move: Move) -> str: ...
+    async def pick(self, view: View, move: Move) -> str: ...
     async def key(self, combo: str) -> str: ...
     async def scroll(self, down: bool) -> str: ...
     async def open(self, name: str) -> str: ...
@@ -196,7 +211,8 @@ class Rules:
                 return f"no: la tecla {combo} no la uso"
             return f"pregunta: pulsar {combo} en «{view.title[:40]}»" if combo in KEYS_ASK else ""
         label = control.name if control is not None else move.target
-        if move.kind == "pulsa":
+        if move.kind in ("pulsa", "elige"):
+            label = f"{label} {move.text}" if move.kind == "elige" else label
             if word := _says(label, NEVER):
                 return f"no: «{label[:40]}» es de {word}; eso lo haces tú"
             if _says(label, ASK):
@@ -234,7 +250,8 @@ class Pilot:
             return end(False, "He parado: has cogido el ratón o el teclado.")
 
     async def _drive(self, goal: str, past: list[Past], end: Callable[[bool, str], Outcome], started: float) -> Outcome:
-        still, doubts, waits, looked, note, first = 0, 0, 0, 0, "", ""
+        still, doubts, waits, looked, note = 0, 0, 0, 0, ""
+        first: str | None = None
         for _ in range(self._max_steps):
             if time.monotonic() - started > self._max_seconds:
                 return end(False, f"Se me acaba el tiempo. {_summary(past)}")
@@ -243,7 +260,7 @@ class Pilot:
             view = await self._body.look(image=still >= STUCK)
             if not view.controls and view.image is None:  # un juego, un vídeo: no hay lista, solo la vista
                 view = await self._body.look(image=True)
-            first = first or view.mark
+            first = view.mark if first is None else first
             # antes de pensar más pasos: ¿ya está? Si no se mira, sigue pulsando y estropea lo conseguido
             if past and past[-1].changed and past[-1].move.kind != "abre" and len(past) != looked:
                 looked = len(past)
@@ -309,11 +326,14 @@ class Pilot:
                 break
         return end(False, f"He llegado al límite de pasos. {_summary(past)}")
 
-    async def _done(self, goal: str, first: str) -> str | None:
+    async def _done(self, goal: str, first: str | None) -> str | None:
         """¿Se ve conseguido? El modelo tiene que citar la prueba y el código comprueba que está en la pantalla."""
         view = await self._body.look(image=True)
-        found = await self._brain.check(goal, view, first)
+        found = await self._brain.check(goal, view, first or "")
         if found is None or not backed(found[1], view):
+            return None
+        # sin haber cambiado nada, solo vale si la prueba es un estado («marcado»): que el menú exista no es que esté abierto
+        if view.controls and view.mark == first and not any(w in normalize(found[1]) for w in STATES):
             return None
         return found[0]
 
@@ -327,7 +347,7 @@ class Pilot:
         target = move.target
         if move.kind == "tecla" and move.text and any(normalize(c.name) == normalize(move.text) for c in view.controls):
             move, target = Move("pulsa", move.text, "", move.why), move.text  # «tecla: Cinco» es pulsar el Cinco
-        if move.kind not in ("pulsa", "escribe") or not target:
+        if move.kind not in ("pulsa", "elige", "escribe") or not target:
             return move
         wanted = normalize(target)
         found = [c for c in view.controls if normalize(c.name) == wanted]
@@ -348,6 +368,8 @@ class Pilot:
             return f"«{move.kind}» no es una acción."
         if move.kind == "escribe" and not move.target:
             return None  # se teclea en lo que tenga el foco, como haría una persona
+        if move.kind == "elige" and not move.id:
+            return f"No hay ningún desplegable «{move.target[:40]}»."
         if move.kind in ("pulsa", "escribe") and not move.id and view.controls and view.image is None:
             return f"No hay ningún control que se llame «{move.target[:40]}» en esta ventana."
         return None
@@ -364,6 +386,8 @@ class Pilot:
                 return await self._body.click(view, move)
             case "escribe":
                 return await self._body.type(view, move)
+            case "elige":
+                return await self._body.pick(view, move)
             case "tecla":
                 return await self._body.key(move.text)
             case "baja" | "sube":
