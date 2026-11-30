@@ -162,9 +162,16 @@ class WindowsBody:
             found = self._uia.elements(win.hwnd)
         except Exception:  # noqa: BLE001  (una ventana que no se deja leer se maneja con la vista)
             return (), ()
-        useful = [e for e in found if e.role != "text" and not (e.role == "button" and _frame(e.name))][:MAX_CONTROLS]
-        self._elements = dict(enumerate(useful, 1))
         rect = self._rect(win.hwnd)
+
+        def frame(e: Any) -> bool:  # los botones y el menú de la barra de título no son de la app
+            if e.role == "menuitem" and normalize(e.name) in ("sistema", "system"):
+                box = self._box(e, rect)
+                return box is not None and box[0] < 0.08 and box[1] < 0.08
+            return e.role == "button" and _frame(e.name)
+
+        useful = [e for e in found if e.role != "text" and not frame(e)][:MAX_CONTROLS]
+        self._elements = dict(enumerate(useful, 1))
         controls = tuple(
             Control(i, e.name, e.role, e.value, e.password, self._state(e), self._box(e, rect))
             for i, e in self._elements.items()
