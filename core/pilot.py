@@ -366,7 +366,7 @@ class Pilot:
         if not found and wanted:
             found = [c for c in view.controls if f" {wanted} " in f" {normalize(c.name)} "]
             found = found if len(found) == 1 else []
-        if found and move.kind == "escribe" and found[0].role not in ("textbox", "combobox"):
+        if found and move.kind == "escribe" and found[0].role not in ("textbox", "combobox", "slider"):
             return (
                 Move("escribe", "", move.text, move.why)
                 if move.text

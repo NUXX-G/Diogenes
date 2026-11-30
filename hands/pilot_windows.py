@@ -322,6 +322,8 @@ class WindowsBody:
             found = [c for c in items if normalize(c.Name) == wanted] or [
                 c for c in items if normalize(c.Name).startswith(wanted)
             ]
+            if not found and not items and self._typed_choice(box, move.text):
+                return f"He elegido «{move.text[:40]}»."
             if not found:
                 if fold is not None:
                     fold.Collapse()
@@ -339,6 +341,33 @@ class WindowsBody:
             return f"He elegido «{found[0].Name[:40]}»."
         except Exception as exc:  # noqa: BLE001
             return f"No se deja elegir ({type(exc).__name__})."
+
+    @staticmethod
+    def _slide(element: Any, text: str) -> str:
+        import uiautomation as uia
+
+        try:
+            span = element.handle.GetPattern(uia.PatternId.RangeValuePattern)
+            value = float(text.split(" ")[0].replace(",", ".").removesuffix("%"))
+            span.SetValue(min(max(value, float(span.Minimum)), float(span.Maximum)))
+            time.sleep(0.2)
+            return "Puesto."
+        except Exception as exc:  # noqa: BLE001
+            return f"No se deja poner ({type(exc).__name__})."
+
+    def _typed_choice(self, box: Any, text: str) -> bool:
+        """Un desplegable clásico: con el foco puesto, teclear el principio de la opción la elige."""
+        import uiautomation as uia
+
+        box.SetFocus()
+        time.sleep(0.15)
+        if not self._same():
+            return False
+        for char in text[:20]:
+            self._unicode(char)
+        time.sleep(0.3)
+        pattern = box.GetPattern(uia.PatternId.ValuePattern)
+        return pattern is not None and normalize(str(pattern.Value)) == normalize(text)
 
     def _press(self, element: Any) -> None:
         import uiautomation as uia
@@ -367,6 +396,8 @@ class WindowsBody:
         if element is not None and element.password:
             return "Es un campo de contraseña."
         if element is not None and self._uia is not None and "\n" not in move.text:
+            if element.role == "slider":
+                return self._slide(element, move.text)
             try:
                 self._uia.write(element, move.text)
                 return "Escrito."

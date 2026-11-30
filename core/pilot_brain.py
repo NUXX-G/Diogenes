@@ -11,7 +11,7 @@ from typing import Any
 from core.pilot import Move, Past, View
 
 MAX_CONTROLS, MAX_PAST, MAX_NAME = 60, 8, 60
-FIELDS = ("textbox", "combobox")
+FIELDS = ("textbox", "combobox", "slider")
 KEYS = (
     *(
         "enter",

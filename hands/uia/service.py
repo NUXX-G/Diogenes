@@ -103,11 +103,24 @@ class UiaBackend:
             if role == "textbox" and not password:
                 pattern = control.GetPattern(self._uia.PatternId.ValuePattern)
                 value = str(pattern.Value)[:200] if pattern else ""
+            elif role == "combobox":
+                value = self._chosen(control)
+            elif role == "slider":
+                pattern = control.GetPattern(self._uia.PatternId.RangeValuePattern)
+                value = f"{pattern.Value:g} de {pattern.Maximum:g}" if pattern else ""
             if control.Name or role in ("textbox", "combobox"):
                 found.append(Element(role, control.Name[:100], password, value, control))
             if len(found) >= MAX_ELEMENTS * 3:
                 break
         return found
+
+    def _chosen(self, control: Any) -> str:
+        pattern = control.GetPattern(self._uia.PatternId.ValuePattern)
+        if pattern is not None and pattern.Value:
+            return str(pattern.Value)[:200]
+        pattern = control.GetPattern(self._uia.PatternId.SelectionPattern)
+        chosen = pattern.GetSelection() if pattern is not None else None
+        return str(chosen[0].Name)[:200] if chosen else ""
 
     def press(self, element: Element) -> None:
         control, ids = element.handle, self._uia.PatternId
